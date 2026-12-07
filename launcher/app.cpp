@@ -7,6 +7,7 @@
 #include "settings.h"
 #include "update.h"
 #include "update_impl.h" // release_notes: the snapshots feed it a release as GitHub sends it
+#include "online.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cmath>
@@ -17,6 +18,10 @@
 #include <cwctype>
 #include <filesystem>
 #include <initializer_list>
+#include <mutex>
+#include <thread>
+#include <cstring>
+#include <cstdint>
 
 static const float kWinW = 1040, kWinH = 680;  // DIPs
 static const float kNavW = 248, kFooterH = 80;
@@ -67,7 +72,7 @@ static std::wstring s_dir;         // folder of the launcher (and the game)
 static std::string s_ini;          // teambuddies.ini (TB_INI overrides, like the game)
 static std::wstring s_saves;       // savedata/SLUS-00869 (TB_CARD_DIR overrides the savedata root, like the game)
 static std::wstring s_legacy;      // folder of old cardN.mcd images
-static int s_page = 0;             // 0 play, 1 settings, 2 patch notes
+static int s_page = 0;             // 0 play, 1 settings, 2 patch notes, 3 online
 static int s_tab = 0;              // settings: graphics, display, game, controls
 static bool s_game;                // the game is running
 static std::wstring s_snack;       // M3 snackbar message
@@ -334,16 +339,25 @@ void app_disc_chosen(const std::wstring& picked) {
 }
 
 // ---------------------------------------------------------------- game process
-static void play() {
-    if (s_game) return;
-    if (s_update == UPD_INSTALLING || s_update == UPD_RESTARTING) return; // the game's files may be mid-swap
-    if (s_disc.state == 3 || s_disc.state == 0) { s_play_after_choose = true; choose_disc(); return; }
-    // the game recompiled from the disc at hand (an unknown disc: the first one's, which says what it needs)
+static void start(const std::vector<std::string>& args);
+static void play() { start({}); }
+
+// the game for the disc at hand (an unknown disc: the first one's, which says what it needs)
+static std::wstring game_name() {
     std::wstring name = plat::kGameExe;
     if (s_disc.known) {
         const size_t dot = name.rfind(L'.');
         name.insert(dot == std::wstring::npos ? name.size() : dot, s_disc.known->exe_suffix);
     }
+    return name;
+}
+
+// args: the ONLINE page's room to go to (none: the game as usual)
+static void start(const std::vector<std::string>& args) {
+    if (s_game) return;
+    if (s_update == UPD_INSTALLING || s_update == UPD_RESTARTING) return; // the game's files may be mid-swap
+    if (s_disc.state == 3 || s_disc.state == 0) { s_play_after_choose = true; choose_disc(); return; }
+    const std::wstring name = game_name();
     const std::wstring exe = s_dir + name;
     if (!exists(exe)) {
         snack(s_disc.known && s_disc.known->exe_suffix[0]
@@ -355,7 +369,9 @@ static void play() {
     // let the game own the controllers while it runs
     if (SDL_WasInit(SDL_INIT_GAMEPAD)) SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     std::wstring err;
-    if (!plat::start_game(exe, s_dir, err)) {
+    online_list_stop(); // the game asks the server itself
+    plat::text_input(false);
+    if (!plat::start_game(exe, s_dir, args, err)) {
         snack(L"Couldn't start the game (" + err + L").");
         SDL_InitSubSystem(SDL_INIT_GAMEPAD);
         return;
@@ -549,6 +565,8 @@ enum Ids { // widget ids (segmented buttons use id*32+segment, keep these below 
     ID_ICONS = 70, ID_VIBRATION, ID_ANALOG,
     ID_UPDATE = 80, ID_UPDATE_AUTO, ID_UPDATE_PAGE, ID_UPDATE_BAR,
     ID_BIND_DEV = 90, ID_BIND = 100, // ID_BIND + action * 8 + 0/1: key slots, 2/3: their clear buttons, 4: controller
+    ID_ONLINE = 800, ID_ONL_QUICK, ID_ONL_PUBLIC, ID_ONL_PRIVATE, ID_ONL_JOIN, ID_ONL_CODE,
+    ID_ONL_ROOM = 810, // + 0..11: the listed rooms' Join buttons
     ID_DLG = 900, ID_DLG_SKIP, ID_DLG_LATER, ID_DLG_UPDATE, ID_DLG_NOTES, // the update pop-up
 };
 
@@ -619,18 +637,23 @@ static void nav() {
     text(L"TEAM", {28, 34, 200, 32}, F_WORDMARK, col::on_surface);
     text(L"BUDDIES", {28, 62, 200, 32}, F_WORDMARK, col::primary);
     text(L"Native PC port", {29, 98, 200, 18}, F_BODY_SMALL, col::on_surface_variant);
-    struct Item { const wchar_t* label; wchar_t glyph; } items[] = {{L"Play", ic::play}, {L"Settings", ic::settings}, {L"Patch notes", ic::notes}};
+    // top to bottom; page: s_page's value for it (Online came last, so its number is 3)
+    struct Item { const wchar_t* label; wchar_t glyph; int page; } items[] = {
+        {L"Play", ic::play, 0}, {L"Online", ic::game, 3}, {L"Settings", ic::settings, 1}, {L"Patch notes", ic::notes, 2}};
     float y = 148;
-    float ind = anim(ID_NAV + 9, (float)s_page, 18); // the active indicator slides between items
+    int at = 0;
+    for (int i = 0; i < 4; i++) if (items[i].page == s_page) at = i;
+    float ind = anim(ID_NAV + 9, (float)at, 18); // the active indicator slides between items
     fill({16, y + ind * 56, kNavW - 32, 52}, col::secondary_container, 26);
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
         Rc r = {16, y + i * 56, kNavW - 32, 52};
-        bool sel = s_page == i;
-        state_layer(r, ID_NAV + i, col::on_surface, 26);
+        const int pg = items[i].page;
+        bool sel = s_page == pg;
+        state_layer(r, ID_NAV + pg, col::on_surface, 26);
         u32 fg = sel ? col::on_secondary_container : col::on_surface_variant;
         icon(items[i].glyph, {r.x + 16, r.y, 24, r.h}, fg, F_ICON_LARGE);
         text(items[i].label, {r.x + 56, r.y, r.w - 64, r.h}, F_LABEL, sel ? col::on_secondary_container : col::on_surface);
-        if (clicked(ID_NAV + i, r) && s_page != i) { s_page = i; s_notes_scroll = 0; close_popup(); request_frame(); }
+        if (clicked(ID_NAV + pg, r) && s_page != pg) { s_page = pg; s_notes_scroll = 0; close_popup(); request_frame(); }
     }
     update_panel();
 }
@@ -1413,6 +1436,168 @@ static float notes_list(const std::vector<NoteLine>& notes, Rc view, float& scro
     return maxs;
 }
 
+// ---------------------------------------------------------------- the ONLINE page
+// The server's listed rooms (online.cpp), a room code to type, Quick Match and new rooms. Each starts the game of
+// the disc at hand with its room (--code, --listed, --room, --quick) and --exit-after-session: the game opens in
+// the room's waiting room and, once the room or the session is left, the launcher shows again. The list needs the
+// game's own fingerprints (build and disc, which the server matches): the game writes them (--online-ids) once per
+// game and disc, on a thread of its own.
+struct OnlineIds { int state = 0; std::wstring key; uint64_t build = 0, disc = 0; } static s_ids; // 0 none, 1 asking, 2 known, 3 failed
+static std::mutex s_ids_mutex;
+static std::string s_code;      // the room code being typed
+static bool s_list_on;          // the room list runs (online_list_start)
+
+static void online_changed() { plat::post(MSG_ONLINE, 0); }
+
+// the game's fingerprints for the disc at hand: known, being asked for (false meanwhile), or failed
+static bool online_ids(uint64_t& build, uint64_t& disc) {
+    const std::wstring exe = s_dir + game_name();
+    const plat::FileInfo fe = plat::file_info(exe);
+    const std::wstring key = exe + L"|" + plat::from_ini_path(g_settings.disc) + L"|" + std::to_wstring(fe.mtime);
+    std::lock_guard<std::mutex> g(s_ids_mutex);
+    if (s_ids.key == key) {
+        build = s_ids.build;
+        disc = s_ids.disc;
+        return s_ids.state == 2;
+    }
+    if (s_ids.state == 1 || !fe.exists) return false; // one at a time; no game: nothing to ask
+    s_ids = OnlineIds();
+    s_ids.state = 1;
+    s_ids.key = key;
+    const std::wstring dir = s_dir, file = s_dir + L"online_ids.tmp";
+    std::thread([exe, dir, file, key] {
+        std::string path;
+        plat::to_ini_path(file, path);
+        const int code = plat::run_wait(exe, dir, {"--online-ids", path});
+        unsigned long long b = 0, d = 0;
+        bool ok = false;
+        if (FILE* f = code == 0 ? plat::open_file(file, "rb") : nullptr) {
+            ok = fscanf(f, "%llx %llx", &b, &d) == 2;
+            fclose(f);
+        }
+        std::remove(path.c_str());
+        {
+            std::lock_guard<std::mutex> g2(s_ids_mutex);
+            if (s_ids.key == key) {
+                s_ids.state = ok ? 2 : 3;
+                s_ids.build = b;
+                s_ids.disc = d;
+            }
+        }
+        plat::post(MSG_ONLINE, 0);
+    }).detach();
+    return false;
+}
+
+// the list runs while the page is up and the game is not
+static void online_tick() {
+    const bool want = s_page == 3 && !s_game && s_disc.state == 1;
+    plat::text_input(s_page == 3 && !s_game);
+    uint64_t build = 0, disc = 0;
+    if (want && !s_list_on && online_ids(build, disc)) {
+        online_list_start(g_settings.match_server, build, disc, online_changed);
+        s_list_on = true;
+    } else if (!want && s_list_on) {
+        online_list_stop();
+        s_list_on = false;
+    }
+}
+
+static void online_go(std::vector<std::string> args) {
+    args.push_back("--exit-after-session");
+    s_list_on = false; // start() stops it; the page asks again when the launcher shows
+    start(args);
+}
+
+void app_char(wchar_t c) {
+    if (s_page != 3 || s_game) return;
+    if (c == L'\b') { if (!s_code.empty()) s_code.pop_back(); }
+    else {
+        const char u = (char)towupper(c);
+        static const char kAlphabet[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // tbm::CODE_ALPHABET
+        if (u && strchr(kAlphabet, u) && s_code.size() < 5) s_code += u;
+    }
+    plat::redraw();
+}
+
+static void page_online() {
+    using namespace ui;
+    online_tick();
+    const float cx = content_x(), cw = content_w();
+    const bool server = !g_settings.match_server.empty();
+    const bool ready = s_disc.state == 1 && !s_game;
+    page_header(L"Online", L"Up to six players over the internet. The game opens in the room's waiting room and "
+                           L"comes back here when you leave.");
+
+    // ways in: Quick Match and a new room on the first line, a friend's code on the second
+    Rc mc = {cx, 132, cw, 148};
+    fill(mc, col::surface_container, 16);
+    text(L"START OR JOIN", {mc.x + 20, mc.y + 16, 300, 18}, F_LABEL_SMALL, col::tertiary);
+    float bx = mc.x + 20;
+    const auto btn = [&](int id, const std::wstring& label, bool filled) {
+        const float w = text_width(label, F_LABEL) + 48;
+        const bool hit = filled ? button_filled(id, {bx, mc.y + 42, w, 40}, label, 0, ready && server)
+                                : button_tonal(id, {bx, mc.y + 42, w, 40}, label, 0, ready && server);
+        bx += w + 10;
+        return hit;
+    };
+    if (btn(ID_ONL_QUICK, L"Quick Match", true)) online_go({"--quick"});
+    if (btn(ID_ONL_PUBLIC, L"New public room", false)) online_go({"--listed"});
+    if (btn(ID_ONL_PRIVATE, L"New private room", false)) online_go({"--room"});
+    // the code: five boxes, typed on the keyboard
+    const float ky = mc.y + 94, lw = text_width(L"Got a code? Type it:", F_BODY) + 16;
+    text(L"Got a code? Type it:", {mc.x + 20, ky, lw, 40}, F_BODY, col::on_surface_variant);
+    const float kx = mc.x + 20 + lw;
+    for (int i = 0; i < 5; i++) {
+        Rc b = {kx + i * 36, ky, 32, 40};
+        const bool cur = (int)s_code.size() == i;
+        fill(b, col::surface_highest, 8);
+        if (cur && ready) stroke(b, col::primary, 8, 2);
+        if (i < (int)s_code.size()) text(std::wstring(1, (wchar_t)s_code[i]), b, F_TITLE, col::on_surface, A_CENTER);
+    }
+    if (button_filled(ID_ONL_JOIN, {kx + 5 * 36 + 10, ky, 96, 40}, L"Join", 0, ready && server && s_code.size() == 5))
+        online_go({"--code", s_code});
+
+    // the server's listed rooms
+    Rc lc = {cx, 292, cw, H - kFooterH - 292 - 16};
+    fill(lc, col::surface_container, 16);
+    text(L"OPEN ROOMS", {lc.x + 20, lc.y + 16, 300, 18}, F_LABEL_SMALL, col::tertiary);
+    const OnlineList L = online_list();
+    std::wstring status;
+    int ids_state;
+    {
+        std::lock_guard<std::mutex> g(s_ids_mutex);
+        ids_state = s_ids.state;
+    }
+    if (!server) status = L"No matchmaking server: set match_server in teambuddies.ini.";
+    else if (s_game) status = L"The game is running.";
+    else if (s_disc.state != 1) status = L"Choose your Team Buddies disc first, down in the corner.";
+    else if (!exists(s_dir + game_name())) status = L"This folder has no game for this disc (" + game_name() + L").";
+    else if (ids_state == 3) status = L"The game couldn't be asked which rooms fit it.";
+    else if (L.state == ONL_OFF || L.state == ONL_ASKING) status = L"Asking the server...";
+    else if (L.state == ONL_NO_SERVER) status = L"The matchmaking server wasn't found. Are you online?";
+    else if (L.state == ONL_NO_ANSWER) status = L"The matchmaking server isn't answering. Try again in a while.";
+    else if (L.rooms.empty()) status = L"No open rooms right now. Make one, and others can find it here.";
+    else status = std::to_wstring(L.total) + (L.total == 1 ? L" open room" : L" open rooms") +
+                  L" for your disc. Join one:";
+    text(status, {lc.x + 20, lc.y + 38, lc.w - 40, 20}, F_BODY_SMALL, col::on_surface_variant);
+    if (L.state == ONL_OK) {
+        const float rh = 44, top = lc.y + 66;
+        const int cols = 2, fit = std::max(0, (int)((lc.b() - 12 - top) / rh)) * cols;
+        const float colw = (lc.w - 40 - 12) / cols;
+        for (int k = 0; k < (int)L.rooms.size() && k < fit && k < 12; k++) {
+            const OnlineRoom& r = L.rooms[k];
+            Rc row = {lc.x + 20 + (k % cols) * (colw + 12), top + (k / cols) * rh, colw, rh - 6};
+            fill(row, col::surface_high, 10);
+            text(plat::from_utf8(r.code), {row.x + 14, row.y, 90, row.h}, F_TITLE, col::on_surface);
+            text(std::to_wstring(r.players) + L" of 6 players", {row.x + 100, row.y, 140, row.h}, F_BODY_SMALL,
+                 col::on_surface_variant);
+            if (button_tonal(ID_ONL_ROOM + k, {row.r() - 80, row.y + 4, 72, row.h - 8}, L"Join", 0, ready))
+                online_go({"--code", r.code});
+        }
+    }
+}
+
 static void page_notes() {
     using namespace ui;
     page_header(L"Patch notes", L"Everything new or fixed in this port, newest first.");
@@ -1592,6 +1777,7 @@ static void draw() {
     nav();
     if (s_page == 0) page_play();
     else if (s_page == 1) page_settings();
+    else if (s_page == 3) page_online();
     else page_notes();
     footer();
     update_dialog();
@@ -1610,7 +1796,7 @@ void app_shots(const std::wstring& dir) { // dir ends in the separator
     ui::H = kWinH;
     struct S { int page, tab; const wchar_t* name; } list[] = {
         {0, 0, L"play"}, {1, 0, L"settings_graphics"}, {1, 1, L"settings_display"}, {1, 2, L"settings_game"}, {1, 3, L"settings_controls"}, {1, 4, L"settings_buttons"},
-        {2, 0, L"patch_notes"}};
+        {2, 0, L"patch_notes"}, {3, 0, L"online"}};
     for (auto& s : list) {
         s_page = s.page;
         s_tab = s.tab;
@@ -1832,6 +2018,7 @@ void app_message(int msg, int arg) {
     if (msg == MSG_GAME_EXITED) game_exited(arg);
     else if (msg == MSG_UPDATE_CHECKED) update_checked(arg);
     else if (msg == MSG_UPDATE_INSTALLED) update_installed(arg != 0);
+    else if (msg == MSG_ONLINE) plat::redraw();
 }
 
 void app_activated() {
@@ -1842,6 +2029,10 @@ void app_activated() {
 
 void app_key_enter() {
     if (s_dlg) { app_key_nav(NK_CHOOSE); return; } // the update pop-up's focused button
+    if (s_page == 3) { // the ONLINE page: Enter joins the room whose code is typed
+        if (s_code.size() == 5 && s_disc.state == 1 && !g_settings.match_server.empty()) online_go({"--code", s_code});
+        return;
+    }
     if (!ui::popup_open() && (s_disc.state == 1 || s_disc.state == 2)) play(); // play() refuses during an update
 }
 

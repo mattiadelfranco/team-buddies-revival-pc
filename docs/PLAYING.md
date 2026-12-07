@@ -110,7 +110,12 @@ can't be reached, a *PRIVATE* room opens without a code and says why; friends th
 
 F9 opens the same choice as a window (on Linux the address is asked by `zenity` or `kdialog`). Command line:
 `--quick [port]`, `--room [port]`, `--listed [port]`, `--code <CODE>`, `--host [port]`, `--join <address>[:port]`,
-`--server <host[:port]>` (overrides `match_server`), `--delay N` (input delay, up to 15 frames).
+`--server <host[:port]>` (overrides `match_server`), `--delay N` (input delay, up to 15 frames),
+`--exit-after-session` (leaving the waiting room or the session closes the game instead of restarting it offline).
+
+The launcher's *Online* page does the same with the mouse and keyboard: Quick Match, a new public or private room,
+a room code to type, and the open rooms of the server for your disc, each with a Join button. The game opens in
+that room's waiting room, and the launcher comes back once you leave it or the session ends.
 
 ### Waiting room
 

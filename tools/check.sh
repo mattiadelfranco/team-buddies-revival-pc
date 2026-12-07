@@ -142,7 +142,7 @@ check "runtime, USA build" "-Ithird_party/SDL3/include -Iruntime -I$TMP/usa" "$@
 check "runtime, European build" "-Ithird_party/SDL3/include -Iruntime -I$TMP/pal" "$@"
 
 check launcher "-Ithird_party/SDL3/include -Ilauncher -Iruntime -Ithird_party/stb -DTB_FONT_DIR=\"fonts\" -DTB_CHANGELOG=\"CHANGELOG.md\"" \
-    launcher/app.cpp launcher/ui.cpp launcher/update_common.cpp launcher/linux/*.cpp runtime/settings.cpp runtime/sdl/app_icon.cpp
+    launcher/app.cpp launcher/ui.cpp launcher/update_common.cpp launcher/online.cpp launcher/linux/*.cpp runtime/settings.cpp runtime/sdl/app_icon.cpp
 
 echo "=== architecture boundaries (tools/arch_policy.json)"
 "$PYTHON" -B -m unittest discover -s tools/tests -q 2>&1 | tail -n 1 | grep -qx OK \

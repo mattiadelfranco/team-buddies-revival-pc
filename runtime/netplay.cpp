@@ -280,6 +280,10 @@ bool s_warp = false;
 const u32 WARP_CAP = 5400;      // frames; BATTLE SELECT not reached by then: the lockstep begins where the game is
 bool s_pending_offline = false; // the player left: the next soft reset gives this machine its own cards and settings
 bool s_party_over = false;      // the session ended in BATTLE SELECT or TEAM SELECT: leave at the next netplay_sync
+// --exit-after-session (the launcher's ONLINE page starts the game so): leaving the waiting room or the session closes
+// the game instead of restarting it offline, and the launcher shows again
+static bool s_exit_after = false;
+static u32 s_exit_at = 0; // a session that ended mid-game: the game closes at this now_ms() (0: not due)
 int s_ghosts = 0;               // a session that ended in mid-match: the pads of players 2 to this stay plugged in (keep_ghosts)
 bool s_settings_applied = false; // s_saved_* hold this machine's own settings
 bool s_foreign_cards = false;   // the cards in use are not this machine's own (they are never written back)
@@ -1929,7 +1933,9 @@ void end_session(const char* why, const char* peer_why, u8 kind = BYE_LEFT) {
         online_menu_reopen(msg.c_str());
         msg += "\nThe party is over: back to the online menu.";
     } else {
-        msg += "\nThe online session ended. The game continues offline.";
+        msg += s_exit_after ? "\nThe online session ended. Back to the launcher in a moment."
+                            : "\nThe online session ended. The game continues offline.";
+        if (s_exit_after) s_exit_at = now_ms() + 5000; // the note is read first
         if (card_borrowed()) msg += "\nSaves are not kept now: the memory cards were the host's.";
     }
     notice_show(msg.c_str(), 8);
@@ -2637,6 +2643,7 @@ static Plan parse_args(int argc, char** argv) {
         }
         else if (a == "--server" && i + 1 < argc) server = argv[++i];
         else if (a == "--delay" && i + 1 < argc) delay = std::max<int>(0, std::min<int>(atoi(argv[++i]), MAX_DELAY));
+        else if (a == "--exit-after-session") s_exit_after = true;
     }
     if (port <= 0 || port > 65535) port = DEFAULT_PORT;
     return pl;
@@ -2680,10 +2687,21 @@ static void start_lobby(const Plan& p) {
     s_worker = std::thread(lobby_thread, p.mode, p.target, p.server, p.port, p.delay);
 }
 
+// the disc's fingerprint: its executable and Four Fords, built at start (cdrom.cpp): only machines that built the same
+// level play together
+static u64 disc_id(const std::vector<u8>& exe) {
+    u64 d = fnv(exe.data(), exe.size());
+    if (const u64 h = extra_level_hash()) d = fnv(&h, sizeof h, d);
+    return d;
+}
+
+void netplay_ids(const std::vector<u8>& exe, u64& build, u64& disc) {
+    build = build_id();
+    disc = disc_id(exe);
+}
+
 bool netplay_start(int argc, char** argv, const std::vector<u8>& exe) {
-    s_disc = fnv(exe.data(), exe.size());
-    // Four Fords, built at start (cdrom.cpp): only machines that built the same level play together
-    if (const u64 h = extra_level_hash()) s_disc = fnv(&h, sizeof h, s_disc);
+    s_disc = disc_id(exe);
     // players can only meet with the same build id: compare this line across platforms
     plog("netplay: PROTO %d, game build %016llx\n", (int)PROTO, (unsigned long long)build_id());
     const Plan p = parse_args(argc, argv);
@@ -2728,6 +2746,7 @@ bool netplay_emote(int what) {
 }
 
 void netplay_lobby_leave() {
+    if (s_exit_after) { plog("netplay: left the waiting room: back to the launcher\n"); platform_request_quit(); }
     if (s_worker.joinable()) {
         if (!s_cancel) plog("netplay: leaving the waiting room\n");
         s_cancel = true; // lobby_poll joins the thread once it has said goodbye
@@ -2784,6 +2803,7 @@ void netplay_machine_reset() {
     }
     if (s_pending_offline) {
         s_pending_offline = false;
+        if (s_exit_after) { plog("netplay: the session is over: back to the launcher\n"); platform_request_quit(); }
         if (online_menu_reopen_pending()) platform_restart_hide(); // back to the ONLINE screen, unseen
         restore_settings();
         six_session(0);
@@ -3064,6 +3084,11 @@ static void ref_sync() {
 
 void netplay_sync() {
     lobby_poll();
+    if (s_exit_at && (s32)(now_ms() - s_exit_at) >= 0) {
+        s_exit_at = 0;
+        plog("netplay: the session is over: back to the launcher\n");
+        platform_request_quit();
+    }
     if (s_party_over) { if (!netplay_leave()) online_menu_reopen(nullptr); return; } // end_session in the party's screens
     if (!s_active) { keep_ghosts(); return; }
     mm_tick(false); // the host's START to the server, the relay binding

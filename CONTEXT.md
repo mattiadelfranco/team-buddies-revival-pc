@@ -19,7 +19,8 @@ How the build works: `docs/BUILDING.md`.
 ## Hard boundaries (checked by `tools/check_arch.py`, rules in `tools/arch_policy.json`)
 - `server/` includes only `server/`; the runtime shares only `server/tbmatch_proto.h` with it.
 - `recomp/` includes only `recomp/`.
-- `launcher/` takes from `runtime/` only `settings.*`, `keys.h`, `files.h`, `platform_compat.h`, `sdl/app_icon.*`.
+- `launcher/` takes from `runtime/` only `settings.*`, `keys.h`, `files.h`, `platform_compat.h`, `sdl/app_icon.*`; from
+  `server/` only `tbmatch_proto.h` (its ONLINE page).
 - Windows headers only in the Windows-only files (`runtime/platform.cpp`, `gpu_d3d11.cpp`, `icon_atlas.cpp`,
   `netplay_ui.cpp`, `platform_d3d.h`; `launcher/main_win.cpp`, `ui_d2d.cpp`, `update.cpp`) or behind `_WIN32`.
 - Game addresses only through `ra()`: in the policy, active once the European build's region header is merged.

@@ -174,8 +174,14 @@ static DWORD WINAPI wait_game(void* h) {
     post(MSG_GAME_EXITED, (int)code);
     return 0;
 }
-bool start_game(const std::wstring& exe, const std::wstring& dir, std::wstring& err) {
+// the command line: the program and each argument in quotes (the launcher's arguments hold no quotes)
+static std::wstring command_line(const std::wstring& exe, const std::vector<std::string>& args) {
     std::wstring cmd = L"\"" + exe + L"\"";
+    for (const std::string& a : args) cmd += L" \"" + from_utf8(a) + L"\"";
+    return cmd;
+}
+bool start_game(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args, std::wstring& err) {
+    std::wstring cmd = command_line(exe, args);
     STARTUPINFOW si = {sizeof si};
     PROCESS_INFORMATION pi = {};
     if (!CreateProcessW(exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) {
@@ -188,6 +194,21 @@ bool start_game(const std::wstring& exe, const std::wstring& dir, std::wstring& 
     if (HANDLE t = CreateThread(nullptr, 0, wait_game, s_game, 0, nullptr)) CloseHandle(t);
     return true;
 }
+int run_wait(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args) {
+    std::wstring cmd = command_line(exe, args);
+    STARTUPINFOW si = {sizeof si};
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi))
+        return -1;
+    CloseHandle(pi.hThread);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = (DWORD)-1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    return (int)code;
+}
+static bool s_text_input; // WM_CHAR goes to app_char
+void text_input(bool on) { s_text_input = on; }
 void game_ended() {
     if (s_game) { CloseHandle(s_game); s_game = nullptr; }
     ShowWindow(s_hwnd, SW_SHOW);
@@ -296,6 +317,9 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 : w == VK_PRIOR ? NK_PAGE_UP : NK_PAGE_DOWN);
         else if (w == VK_SPACE && !(l & (1 << 30))) app_key_nav(NK_CHOOSE);
         InvalidateRect(h, nullptr, FALSE);
+        return 0;
+    case WM_CHAR:
+        if (plat::s_text_input && w < 128) { app_char((wchar_t)w); InvalidateRect(h, nullptr, FALSE); }
         return 0;
     case WM_TIMER: app_timer((int)w); return 0;
     case WM_ACTIVATE:

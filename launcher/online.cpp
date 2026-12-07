@@ -1,0 +1,180 @@
+// online.cpp - the listed rooms of the matchmaking server for the launcher's ONLINE page (online.h). The same
+// exchange as the game's room list (runtime/netplay.cpp, list_ask): LIST with the game's build and disc, a COOKIE
+// answer means the same LIST again with it, ROOMS is the answer. A server that never answers is said so after 5 s.
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "ws2_32.lib")
+#endif
+typedef int socklen_t;
+#else
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <unistd.h>
+typedef int SOCKET;
+static const SOCKET INVALID_SOCKET = -1;
+static void closesocket(SOCKET s) { close(s); }
+#endif
+#include "online.h"
+#include "../server/tbmatch_proto.h"
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <random>
+#include <thread>
+
+namespace {
+const uint32_t LIST_EVERY = 2000, LIST_QUIET = 5000; // ms, as the game's
+struct Job {
+    std::atomic<bool> stop{false};
+    std::mutex m;
+    OnlineList info;
+    void (*on_change)() = nullptr;
+};
+std::shared_ptr<Job> s_job; // the window thread's; a stopped job's thread ends by itself
+
+uint32_t now_ms() {
+    using namespace std::chrono;
+    return (uint32_t)duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+void set(Job& job, OnlineState st, const OnlineList* rooms = nullptr) {
+    {
+        std::lock_guard<std::mutex> lk(job.m);
+        if (rooms) job.info = *rooms;
+        job.info.state = st;
+    }
+    if (job.on_change && !job.stop) job.on_change();
+}
+
+void ask(Job& job, SOCKET sk, const sockaddr_in& to, uint64_t build, uint64_t disc) {
+    std::random_device rd;
+    tbm::List q;
+    memset(&q, 0, sizeof q);
+    q.h.magic = tbm::MAGIC;
+    q.h.version = tbm::VERSION;
+    q.h.type = tbm::T_LIST;
+    q.ticket = ((uint64_t)rd() << 32 | rd()) | 1;
+    q.build = build;
+    q.disc = disc;
+    const uint32_t t0 = now_ms();
+    uint32_t last = 0;
+    bool sent = false, again = false, heard = false;
+    unsigned char buf[512];
+    while (!job.stop) {
+        const uint32_t now = now_ms();
+        if (!sent || again || now - last >= LIST_EVERY) {
+            sendto(sk, (const char*)&q, sizeof q, 0, (const sockaddr*)&to, sizeof to);
+            last = now;
+            sent = true;
+            again = false;
+        }
+        if (!heard && now - t0 >= LIST_QUIET) {
+            bool asking;
+            {
+                std::lock_guard<std::mutex> lk(job.m);
+                asking = job.info.state == ONL_ASKING;
+            }
+            if (asking) set(job, ONL_NO_ANSWER);
+        }
+        fd_set rf;
+        FD_ZERO(&rf);
+        FD_SET(sk, &rf);
+        timeval tv = {0, 100000};
+        if (select((int)sk + 1, &rf, nullptr, nullptr, &tv) <= 0) continue;
+        sockaddr_in from = {};
+        socklen_t fl = sizeof from;
+        const int n = (int)recvfrom(sk, (char*)buf, sizeof buf, 0, (sockaddr*)&from, &fl);
+        if (n < (int)(sizeof(tbm::Header) + 8) || from.sin_addr.s_addr != to.sin_addr.s_addr || from.sin_port != to.sin_port)
+            continue;
+        tbm::Header h;
+        uint64_t ticket;
+        memcpy(&h, buf, sizeof h);
+        memcpy(&ticket, buf + sizeof h, 8);
+        if (h.magic != tbm::MAGIC || h.version != tbm::VERSION || ticket != q.ticket) continue;
+        if (h.type == tbm::T_COOKIE && n == (int)sizeof(tbm::Cookie)) {
+            tbm::Cookie c;
+            memcpy(&c, buf, sizeof c);
+            q.cookie = c.cookie;
+            again = true;
+        } else if (h.type == tbm::T_ROOMS && n == (int)sizeof(tbm::Rooms)) {
+            tbm::Rooms r;
+            memcpy(&r, buf, sizeof r);
+            q.cookie = r.cookie;
+            heard = true;
+            OnlineList l;
+            l.total = r.total;
+            for (int k = 0; k < r.count && k < tbm::LIST_ROOMS; k++) {
+                OnlineRoom room;
+                for (int j = 0; j < tbm::CODE_LEN; j++) {
+                    const char ch = r.r[k].code[j];
+                    room.code += ch && strchr(tbm::CODE_ALPHABET, ch) ? ch : '?';
+                }
+                room.players = r.r[k].players;
+                if (room.code.find('?') == std::string::npos) l.rooms.push_back(room);
+            }
+            set(job, ONL_OK, &l);
+        }
+    }
+}
+
+void run(std::shared_ptr<Job> job, std::string server, uint64_t build, uint64_t disc) {
+    std::string name = server;
+    int port = tbm::DEFAULT_PORT;
+    const size_t c = server.rfind(':');
+    if (c != std::string::npos) { name = server.substr(0, c); port = atoi(server.c_str() + c + 1); }
+#ifdef _WIN32
+    WSADATA wd;
+    const bool wsa = WSAStartup(MAKEWORD(2, 2), &wd) == 0;
+#else
+    const bool wsa = true;
+#endif
+    addrinfo hints = {}, *res = nullptr;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    sockaddr_in to = {};
+    SOCKET sk = INVALID_SOCKET;
+    if (wsa && !name.empty() && port > 0 && port <= 65535 &&
+        getaddrinfo(name.c_str(), std::to_string(port).c_str(), &hints, &res) == 0 && res) {
+        memcpy(&to, res->ai_addr, sizeof to);
+        freeaddrinfo(res);
+        sk = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    }
+    if (sk == INVALID_SOCKET) set(*job, ONL_NO_SERVER);
+    else {
+        ask(*job, sk, to, build, disc);
+        closesocket(sk);
+    }
+#ifdef _WIN32
+    if (wsa) WSACleanup();
+#endif
+}
+} // namespace
+
+void online_list_start(const std::string& server, uint64_t build, uint64_t disc, void (*on_change)()) {
+    online_list_stop();
+    s_job = std::make_shared<Job>();
+    s_job->on_change = on_change;
+    if (server.empty()) { s_job->info.state = ONL_NO_SERVER; return; }
+    s_job->info.state = ONL_ASKING;
+    std::thread(run, s_job, server, build, disc).detach();
+}
+
+void online_list_stop() {
+    if (!s_job) return;
+    s_job->stop = true;
+    s_job.reset();
+}
+
+OnlineList online_list() {
+    if (!s_job) return OnlineList{};
+    std::lock_guard<std::mutex> lk(s_job->m);
+    return s_job->info;
+}
