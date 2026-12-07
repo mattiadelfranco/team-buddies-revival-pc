@@ -561,7 +561,7 @@ enum Ids { // widget ids (segmented buttons use id*32+segment, keep these below 
     ID_RENDERER = 40, ID_SCALE, ID_TRUECOLOR, ID_TEXFILTER, ID_VSYNC, ID_FRAMERATE, ID_AA, ID_HDTEXT, ID_RECOMMEND,
     ID_AICLEAR = 49,
     ID_DISPLAY = 50, ID_WINSIZE, ID_ASPECT, ID_SCALING, ID_WIDESCREEN, ID_SHOWFPS, ID_FSRES,
-    ID_SKIPINTRO = 60, ID_CPU, ID_VOLUME, ID_MULTITAP, ID_DISCORD, ID_SMOOTH,
+    ID_SKIPINTRO = 60, ID_CPU, ID_VOLUME, ID_MULTITAP, ID_DISCORD, ID_SMOOTH, ID_LANGUAGE,
     ID_ICONS = 70, ID_VIBRATION, ID_ANALOG,
     ID_UPDATE = 80, ID_UPDATE_AUTO, ID_UPDATE_PAGE, ID_UPDATE_BAR,
     ID_BIND_DEV = 90, ID_BIND = 100, // ID_BIND + action * 8 + 0/1: key slots, 2/3: their clear buttons, 4: controller
@@ -935,7 +935,7 @@ static void reset_tab() {
     case 0: s.renderer = d.renderer; s.scale = d.scale; s.anti_aliasing = d.anti_aliasing; s.frame_rate = d.frame_rate; s.true_color = d.true_color; s.texture_filter = d.texture_filter; s.hd_text = d.hd_text; break;
     case 1: s.display = d.display; s.window_w = d.window_w; s.window_h = d.window_h; s.fullscreen_w = d.fullscreen_w; s.fullscreen_h = d.fullscreen_h; s.aspect = d.aspect; s.bilinear = d.bilinear; s.widescreen = d.widescreen; s.vsync = d.vsync; s.show_fps = d.show_fps; break;
     case 2: // CPU speed and smooth sound are set in the ini only, so Reset leaves them
-        s.skip_intro = d.skip_intro; s.volume = d.volume;
+        s.skip_intro = d.skip_intro; s.language = d.language; s.volume = d.volume;
         s.check_updates = d.check_updates; s.discord = d.discord; break;
     case 3: s.button_icons = d.button_icons; s.vibration = d.vibration; s.multitap = d.multitap; s.analog_stick = d.analog_stick; break;
     case 4: s.bind = d.bind; break;
@@ -1350,8 +1350,17 @@ static void page_settings() {
                    row(1, L"Skip intro movies", L"Straight to the main menu, no logos, movies or title screen", 52),
                    s.skip_intro))
             save();
+        { // the European disc's language screen, answered before it shows (rt_language in the game)
+            static const std::vector<std::wstring> langs = {L"Ask every time", L"English", L"Italiano", L"Espa\u00F1ol"};
+            int v = std::clamp(s.language + 1, 0, 3);
+            if (dropdown(ID_LANGUAGE, row(2, L"Language (European disc)", L"The game starts in it, no language screen", 200),
+                         langs, v)) {
+                s.language = v - 1;
+                save();
+            }
+        }
         // CPU speed (cpu_cycles_per_instruction) and smooth sound are set in the ini only
-        Rc vr = row(2, L"Volume", L"Music, voices and effects. 100% is how the game shipped.", 280);
+        Rc vr = row(3, L"Volume", L"Music, voices and effects. 100% is how the game shipped.", 280);
         int vol = s.volume;
         Rc track = {vr.x + 10, vr.y, vr.w - 70, vr.h};
         if (slider(ID_VOLUME, track, vol, 0, 200)) { s.volume = vol; request_frame(); }
@@ -1361,11 +1370,11 @@ static void page_settings() {
         if (!held(ID_VOLUME) && saved_volume != s.volume) { if (saved_volume >= 0) save(); saved_volume = s.volume; } // one write per drag
         text(std::to_wstring(s.volume) + L"%", {vr.r() - 48, vr.y, 48, vr.h}, F_LABEL, col::on_surface, A_RIGHT);
         if (toggle(ID_UPDATE_AUTO,
-                   row(3, L"Check for updates", L"Has a look on GitHub for a new version when the launcher opens", 52),
+                   row(4, L"Check for updates", L"Has a look on GitHub for a new version when the launcher opens", 52),
                    s.check_updates))
             save();
         if (toggle(ID_DISCORD,
-                   row(4, L"Discord status",
+                   row(5, L"Discord status",
                        L"Shows your Discord friends you're playing, and whether it's menus or a battle", 52),
                    s.discord))
             save();

@@ -63,6 +63,8 @@ struct Settings {
     bool vibration = true;     // controller rumble
     bool analog_stick = true;  // the pad is a DualShock in analog mode: the left stick steers in any direction
     bool skip_intro = true;    // the logos and intro movies at boot run unseen: the game opens at the main menu
+    int language = 0;          // the European disc's language, by its screen's order: 0 English, 1 Italian, 2 Spanish;
+                               // -1 = that screen asks at every start
     bool fast_loading = true;  // while the game reads the disc it runs unpaced (the loading screens go by quickly)
     bool check_updates = true; // the launcher looks for a newer release on GitHub when it opens
     std::string update_skip;   // a release's tag the launcher's update pop-up was told to skip ("v0.3.0")

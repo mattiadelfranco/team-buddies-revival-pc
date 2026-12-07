@@ -5,6 +5,7 @@
 ### Added
 - Online page in the launcher: open rooms, Quick Match, new rooms and room codes, with the mouse and keyboard.
 - One launcher for the USA and the European disc: it starts the game of the disc you pick.
+- European disc: pick the language in the launcher (Settings, Game); the game starts in it, no language screen.
 
 ### Changed
 - The game opens straight at the main menu: no logos or intro movies.

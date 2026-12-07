@@ -366,7 +366,8 @@ bool platform_loading_hold() {
 // skipped (taps of Start, whatever the setting). RESTART_MOST frames at most: past them the game shows as it is.
 // With skip_intro the start of the program runs the same way (main.cpp), up to HOME: no logo or movie is seen, the
 // window is black for a moment and then shows the main menu. The European disc asks for the language on the way
-// (the LNG overlay): that screen waits for the player, so it is shown, at the game's pace and with the pads.
+// (the LNG overlay) unless language picks one (rt_language): that screen waits for the player, so it is shown, at
+// the game's pace and with the pads.
 static const int RESTART_MOST = 3000;
 static int s_restart_left;     // frames still to run unseen (0: not hiding)
 static bool s_restart_wait;    // a screen that waits for the player is up: shown, the count stands still
@@ -384,6 +385,9 @@ void platform_restart_shown() {
     s_restart_wait = false;
 }
 bool platform_restart_hidden() { return s_restart_left > 0 && !s_restart_wait; }
+
+// language (settings.h); a session's games all take English, so they compute the same
+int rt_language() { return netplay_active() ? 0 : g_settings.language; }
 
 // netplay, a machine ahead of the others: the frames to come are due this much later
 void platform_pace_shift(int us) { if (s_freq) s_next += s_freq * us / 1000000; }
@@ -652,7 +656,7 @@ void poll_input() {
     loading_tick();
     if (s_restart_left > 0 && netplay_active()) s_restart_left = 0; // a session began on the way: its start is its own
     if (s_restart_left > 0) {
-        s_restart_wait = rec_loaded_overlays() == "LNG";
+        s_restart_wait = rt_language() < 0 && rec_loaded_overlays() == "LNG";
         if (!s_restart_wait && --s_restart_left == 0) plog("restart: shown before the main menu came\n");
     }
     s_fast = netplay_warping() || netplay_rushing() || platform_restart_hidden() || s_loading ||
