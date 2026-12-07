@@ -289,6 +289,12 @@ void platform_present_image(const u32* rgba, int w, int h, int stride, bool enab
 // scaled and sharpened on the GPU to its size in the window (present.hlsl)
 void platform_present_movie(const u32* rgba, int w, int h, int stride, bool enabled);
 void platform_hold_frame();           // a frame that is not shown: the window keeps its picture
+void platform_show_window();          // a window created hidden (--background) comes up, in front
+// the launcher's ONLINE page (launcher_link.cpp): --background (no window and no sound until the match begins) and
+// --control PORT (the waiting room's state to the launcher, its commands back)
+void launcher_link_start(int argc, char** argv);
+bool launcher_background();
+void launcher_link_tick();            // every frame, game thread
 void platform_reshow(bool shot);      // the last picture again with the chips as they are now (a wait: no frame, no
                                       // pacing, not counted); shot: saved as a screenshot (test harness)
 void platform_loading_sound(const s16* stereo, int frames); // fast loading: never through audible sound
@@ -348,6 +354,7 @@ bool card_borrowed(); // this run plays on the host's cards (an online client): 
 
 // ------------------------------------------------------------------ online play (netplay.cpp)
 bool netplay_start(int argc, char** argv, const std::vector<u8>& exe); // --host / --join ...: opens the waiting room (true)
+void netplay_ids(const std::vector<u8>& exe, u64& build, u64& disc); // what the server's room list matches (--online-ids)
 bool netplay_active();
 // the ping chip (display only): this machine's round trip to each other player of the session, in ms (-1 not
 // known: no answer yet, or an older build), renewed about once a second. via: 0 direct, 1 through the host,

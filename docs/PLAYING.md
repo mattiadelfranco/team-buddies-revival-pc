@@ -60,6 +60,7 @@ The launcher's Settings page writes these; the file can also be edited by hand.
 | `vibration` | controller rumble |
 | `analog_stick` | `true` / `false`: the controller works as a DualShock in analog mode, so the left stick walks in any direction (default `true`); `false`: 8 directions, the stick works like the d-pad. Online the host's setting counts for every player |
 | `skip_intro` | `true` / `false`: the game opens at the main menu, the logos and intro movies are neither shown nor heard (default `true`; the European disc still asks for the language) |
+| `language` | the European disc's language: `english`, `italian` or `spanish` (the game starts in it, its language screen is not shown; default `english`), or `ask` (the screen asks at every start). Online every player's game is in English |
 | `fast_loading` | `true` / `false`: loading screens run as fast as the PC allows, online too (default `true`) |
 | `check_updates` | `true` / `false`: the launcher asks GitHub for a newer release when it opens; "Update now" installs a signed one and keeps settings and saves |
 | `discord_presence` | `true` / `false`: Discord shows that you're playing and where (menus, story map, battle, a movie); needs the Discord app running on the same PC |
@@ -110,7 +111,12 @@ can't be reached, a *PRIVATE* room opens without a code and says why; friends th
 
 F9 opens the same choice as a window (on Linux the address is asked by `zenity` or `kdialog`). Command line:
 `--quick [port]`, `--room [port]`, `--listed [port]`, `--code <CODE>`, `--host [port]`, `--join <address>[:port]`,
-`--server <host[:port]>` (overrides `match_server`), `--delay N` (input delay, up to 15 frames).
+`--server <host[:port]>` (overrides `match_server`), `--delay N` (input delay, up to 15 frames),
+`--exit-after-session` (leaving the waiting room or the session closes the game instead of restarting it offline).
+
+The launcher's *Online* page does the same with the mouse and keyboard: Quick Match, a new public or private room,
+a room code to type, and the open rooms of the server for your disc, each with a Join button. The game opens in
+that room's waiting room, and the launcher comes back once you leave it or the session ends.
 
 ### Waiting room
 

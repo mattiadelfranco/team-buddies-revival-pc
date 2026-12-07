@@ -198,6 +198,13 @@ DATA_OVERRIDES = {
     0x80046B2E: 0x80049062,            # the screen's height, the u16 after its width (80046B2C -> 80049060)
     0x800198D8: 0x800198D8, 0x800198DC: 0x800198DC, 0x800198E0: 0x800198E0, 0x800198E4: 0x800198E4, 0x800198E8: 0x800198E8,  # diagnostics only
 }
+# entry hooks of the European build alone (its LNG overlay, the language screen, has no USA counterpart): written
+# at the end of k_entry_hooks as they are, European addresses
+PAL_ONLY_ENTRY_HOOKS = [
+    "    // the language screen (LNG's main, called by the boot): with a language set (rt_language) it is not shown; the",
+    "    // choice goes where that screen keeps it (the word its last store writes), and is its answer too",
+    '    {"LNG", 0x800C4250u, "if (rt_language() >= 0) { c->r[2] = (u32)rt_language(); mem_write32(0x8004CEF8u, c->r[2]); return; }"},',
+]
 MOVE_IMM_OVERRIDES = {(0, -22514): -13054}   # players + 170: the players table (USA 800BA764 -> 800BCC58) + 0xAA
 IMG_RANGES = {"EXE": (0x80014DEC, 0x80038F28), "SYS": (0x80038F28, 0x8004F420), "ENG": (0x8004F420, 0x800C1D4C),
               "MNU": (0x800C1D4C, 0x800CF3C4), "ROT": (0x800C1D4C, 0x800CDA8C), "MPLR": (0x800C1D4C, 0x800C2C00),
@@ -326,12 +333,16 @@ def tables():
            "// (region_usa.inc) with every address and immediate carried over to that build by tools/region_pal.py, from the",
            "// matcher's maps of the two builds. Lines marked CHECK were not confirmed instruction by instruction.", ""]
     entry = re.compile(r'^(\s*)\{"(EXE|SYS|ENG|MNU|ROT|MPLR|GAME|TUTO)", 0x(80[0-9A-F]{6})u(.*)$')
-    in_moves = in_keep = in_imm = False
+    in_moves = in_keep = in_imm = in_entry = False
     moves_img = None
     for line in src[4:]:   # after the USA header
         s = line
+        if s.startswith("static Hook k_entry_hooks[]"):
+            in_entry = True
         if s.strip().startswith("};"):   # the end of a table
-            in_moves = in_keep = in_imm = False
+            if in_entry:
+                out.extend(PAL_ONLY_ENTRY_HOOKS)
+            in_moves = in_keep = in_imm = in_entry = False
             out.append(s)
             continue
         if s.startswith("static Move k_moves[]"):
