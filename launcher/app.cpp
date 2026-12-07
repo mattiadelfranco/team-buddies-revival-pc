@@ -570,6 +570,7 @@ enum Ids { // widget ids (segmented buttons use id*32+segment, keep these below 
     ID_ONLINE = 800, ID_ONL_QUICK, ID_ONL_PUBLIC, ID_ONL_PRIVATE, ID_ONL_JOIN, ID_ONL_CODE,
     ID_ONL_ROOM = 810, // + 0..11: the listed rooms' Join buttons
     ID_ONL_START = 830, ID_ONL_LEAVE, ID_ONL_EMOTE, // ID_ONL_EMOTE + 0..3: quick chat
+    ID_BT_TYPE = 840, ID_BT_MAP, ID_BT_LIMIT, ID_BT_TOYS, // the host's battle
     ID_DLG = 900, ID_DLG_SKIP, ID_DLG_LATER, ID_DLG_UPDATE, ID_DLG_NOTES, // the update pop-up
 };
 
@@ -1519,9 +1520,11 @@ static void online_tick() {
 // draws it and sends START and LEAVE back; the launcher hides once the match begins and shows when the game ends
 static bool s_room;
 static RoomView s_rv;
+static std::string s_pick_sent;  // the "battle ..." line the game has, as far as the launcher knows
 
 static void room_ended() {
     if (!s_room) return;
+    s_pick_sent.clear(); // a new room's game hears the choice again (the choice itself stays)
     s_room = false;
     s_rv = RoomView();
     room_link_close();
@@ -1547,6 +1550,93 @@ static void online_go(std::vector<std::string> args) {
     start(args, false);
     if (!s_game) { room_ended(); return; }
     plat::set_timer(TIMER_ROOM, 100);
+}
+
+// The battle the host picks here (BATTLE SELECT's rows: the game's START brings it to every player). The battle types
+// in BATTLE SELECT's order and the battle type their maps' records hold; a map fits a type with a record of it for at
+// least the room's players (exactly that many for the Bomb Ball maps, as the game's own map choice does). The maps'
+// names are pictures in the game: these are their titles; one the game has but this table not reads "Map N".
+static const wchar_t* const kBattleTypes[] = {L"Death Match", L"Bomb Ball", L"Domination", L"Capture"};
+static const int kRecordType[] = {1, 4, 3, 2};
+static const struct { int map; const wchar_t* name; } kMapNames[] = {
+    {0, L"Battle Hill"}, {6, L"Quarrelsome Quarry"}, {8, L"Sphinx Jinx"}, {11, L"Flock Rocking Bleats"},
+    {17, L"Ice Scream"}, {21, L"Chocks Wahay!"}, {25, L"Temple Tantrum"}, {31, L"Space City"},
+    {34, L"Footie Loose"}, {42, L"Flog Raw"}, {43, L"Slippery Pop Shot"}, {44, L"Moon Goes Boom"},
+    {35, L"Virtual Brutality"}, {36, L"A Nile-ation"}, {37, L"Chinese Burn"}, {45, L"That's Rubbish"},
+    {38, L"The Running Lamb"}, {39, L"Radjy Goo Goo Choppa"}, {40, L"Hot Doggie"}, {41, L"Pork Scratchin'"},
+    {46, L"Four Fords"}, {47, L"The 48th map"}};
+struct BattlePick { int type = 0, map = 0, limit = 1, toys = 0; };
+static BattlePick s_pick;
+static unsigned long long s_pick_at;
+
+static std::wstring map_name(int m) {
+    for (const auto& n : kMapNames) if (n.map == m) return n.name;
+    return L"Map " + std::to_wstring(m + 1);
+}
+static bool map_fits(const BattleCatalog& c, int m, int type, int players) {
+    if (m < 0 || m >= (int)c.maps.size()) return false;
+    const bool exact = m == 34 || m == 42 || m == 43 || m == 44;
+    for (const auto& r : c.maps[m])
+        if (r.first == kRecordType[type] && (exact ? r.second == players : r.second >= players)) return true;
+    return false;
+}
+// the host's battle to its game, again every 2 s (the game may have missed one): it goes with START
+static void pick_send(const BattleCatalog& c, int players) {
+    if (!c.have) return;
+    if (!map_fits(c, s_pick.map, s_pick.type, players)) // the room grew or the type changed: the first map that fits
+        for (int m = 0; m < (int)c.maps.size(); m++)
+            if (map_fits(c, m, s_pick.type, players)) { s_pick.map = m; break; }
+    const bool ok = map_fits(c, s_pick.map, s_pick.type, players);
+    char line[64];
+    if (ok) snprintf(line, sizeof line, "battle %d %d %d %d", s_pick.type, s_pick.map, s_pick.limit, s_pick.toys);
+    else snprintf(line, sizeof line, "battle off"); // no map of that type for this many: the players pick in the game
+    if (s_pick_sent != line || plat::ticks_ms() - s_pick_at > 2000) {
+        room_link_send(line);
+        s_pick_sent = line;
+        s_pick_at = plat::ticks_ms();
+    }
+}
+
+static void page_battle(Rc r, const RoomView& v) {
+    using namespace ui;
+    text(L"BATTLE", {r.x, r.y, 200, 18}, F_LABEL_SMALL, col::tertiary);
+    const BattleCatalog& c = room_battles();
+    if (!v.host) {
+        text(L"The host picks the battle. The game opens straight in it once the host starts.", {r.x, r.y + 26, r.w, 40},
+             F_BODY_SMALL, col::on_surface_variant);
+        return;
+    }
+    if (!c.have) {
+        text(L"Reading the game's battles...", {r.x, r.y + 26, r.w, 20}, F_BODY_SMALL, col::on_surface_variant);
+        return;
+    }
+    const int players = std::max(2, v.count);
+    const float gap = 12, w = (r.w - 3 * gap) / 4;
+    const bool live = v.stage == 4 || v.stage == 3 || v.stage == 2 || v.stage == 1;
+    const auto label = [&](int i, const wchar_t* s) { text(s, {r.x + i * (w + gap), r.y + 22, w, 18}, F_LABEL_SMALL, col::on_surface_variant); };
+    label(0, L"Type");
+    label(1, L"Map");
+    label(2, L"Limit");
+    label(3, L"Toys");
+    std::vector<std::wstring> types(std::begin(kBattleTypes), std::end(kBattleTypes));
+    if (dropdown(ID_BT_TYPE, {r.x, r.y + 42, w, 40}, types, s_pick.type, live)) s_pick.map = -1;
+    std::vector<int> maps;
+    for (int m = 0; m < (int)c.maps.size(); m++) if (map_fits(c, m, s_pick.type, players)) maps.push_back(m);
+    if (maps.empty()) {
+        text(L"No map for this many players", {r.x + w + gap, r.y + 42, w, 40}, F_BODY_SMALL, col::error);
+    } else {
+        if (std::find(maps.begin(), maps.end(), s_pick.map) == maps.end()) s_pick.map = maps[0];
+        std::vector<std::wstring> names;
+        int at = 0;
+        for (size_t i = 0; i < maps.size(); i++) { names.push_back(map_name(maps[i])); if (maps[i] == s_pick.map) at = (int)i; }
+        if (dropdown(ID_BT_MAP, {r.x + (w + gap), r.y + 42, w, 40}, names, at, live)) s_pick.map = maps[at];
+    }
+    std::vector<std::wstring> limits, toys;
+    for (const std::string& s : c.limits) limits.push_back(plat::from_utf8(s));
+    for (const std::string& s : c.toys) toys.push_back(plat::from_utf8(s));
+    dropdown(ID_BT_LIMIT, {r.x + 2 * (w + gap), r.y + 42, w, 40}, limits, s_pick.limit, live);
+    dropdown(ID_BT_TOYS, {r.x + 3 * (w + gap), r.y + 42, w, 40}, toys, s_pick.toys, live);
+    pick_send(c, players);
 }
 
 static void page_room() {
@@ -1592,8 +1682,10 @@ static void page_room() {
             text(std::to_wstring(v.ping[k]) + L" ms", {s.x + 16, s.y + 62, s.w - 24, 20}, F_BODY_SMALL, col::on_surface_variant);
     }
 
+    page_battle({rc.x + 24, rc.y + 244, rc.w - 48, 90}, v);
+
     // quick chat, START (the host), LEAVE
-    const float by = rc.y + 250;
+    const float by = rc.y + 346;
     static const wchar_t* const kEmote[] = {L"GG", L"Wait", L"Go!", L"Thanks"};
     float ex = rc.x + 24;
     for (int i = 0; i < 4; i++) {
@@ -1607,8 +1699,10 @@ static void page_room() {
     const float lw = 110;
     if (button_outlined(ID_ONL_LEAVE, {rc.r() - 24 - lw, by, lw, 40}, v.stage == 7 ? L"Back" : L"Leave", 0, v.stage != 6))
         room_link_send("leave");
-    if (v.host && button_filled(ID_ONL_START, {rc.r() - 24 - lw - 12 - 140, by, 140, 40}, L"Start match", ic::play, v.can_start && v.stage == 4))
+    if (v.host && button_filled(ID_ONL_START, {rc.r() - 24 - lw - 12 - 140, by, 140, 40}, L"Start match", ic::play, v.can_start && v.stage == 4)) {
+        if (!s_pick_sent.empty()) room_link_send(s_pick_sent.c_str()); // the battle first: it goes with START
         room_link_send("start");
+    }
     text(L"The game window opens when the match starts, and this page comes back when it ends.",
          {rc.x + 24, rc.b() - 40, rc.w - 48, 20}, F_BODY_SMALL, col::on_surface_variant);
 }

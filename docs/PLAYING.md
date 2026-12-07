@@ -116,7 +116,10 @@ F9 opens the same choice as a window (on Linux the address is asked by `zenity` 
 
 The launcher's *Online* page does the same with the mouse and keyboard: Quick Match, a new public or private room,
 a room code to type, and the open rooms of the server for your disc, each with a Join button. The game opens in
-that room's waiting room, and the launcher comes back once you leave it or the session ends.
+that room's waiting room, and the launcher comes back once you leave it or the session ends. The waiting room itself
+shows in the launcher (the game runs it unseen): the room code, the players, quick chat, and for the host the battle
+(type, map, limit and toys, the maps that fit the room's players) and *Start match*. Every player's game then goes
+through BATTLE SELECT and TEAM SELECT by itself and opens in the battle.
 
 ### Waiting room
 

@@ -183,6 +183,50 @@ OnlineList online_list() {
 // ---------------------------------------------------------------- the background game's waiting room
 namespace {
 SOCKET s_link = INVALID_SOCKET;
+BattleCatalog s_cat;
+
+std::vector<std::string> split(const std::string& s, char sep) {
+    std::vector<std::string> out;
+    size_t p = 0;
+    for (;;) {
+        const size_t q = s.find(sep, p);
+        out.push_back(s.substr(p, q == std::string::npos ? std::string::npos : q - p));
+        if (q == std::string::npos) return out;
+        p = q + 1;
+    }
+}
+
+std::string word(std::string w) { // the game's word: '_' was a space
+    for (char& ch : w) if (ch == '_') ch = ' ';
+    return w;
+}
+
+void take_maps(const std::string& body) {
+    s_cat.maps.clear();
+    for (const std::string& e : split(body, ';')) {
+        const size_t c = e.find(':');
+        if (c == std::string::npos) continue;
+        const int k = atoi(e.c_str());
+        if (k < 0 || k >= 64) continue;
+        if ((int)s_cat.maps.size() <= k) s_cat.maps.resize(k + 1);
+        for (const std::string& r : split(e.substr(c + 1), ',')) {
+            const size_t sl = r.find('/');
+            if (sl != std::string::npos) s_cat.maps[k].push_back({atoi(r.c_str()), atoi(r.c_str() + sl + 1)});
+        }
+    }
+}
+
+void take_text(const std::string& body) {
+    for (const std::string& part : split(body, ' ')) {
+        const size_t eq = part.find('=');
+        if (eq == std::string::npos) continue;
+        std::vector<std::string> words;
+        for (const std::string& w : split(part.substr(eq + 1), '|')) words.push_back(word(w));
+        if (part.compare(0, eq, "limits") == 0) s_cat.limits = words;
+        else if (part.compare(0, eq, "toys") == 0) s_cat.toys = words;
+    }
+    s_cat.have = !s_cat.maps.empty() && s_cat.limits.size() == 5 && s_cat.toys.size() == 25;
+}
 sockaddr_in s_game = {}; // where the game's lines come from (its own socket)
 bool s_game_known = false;
 #ifdef _WIN32
@@ -200,8 +244,11 @@ void parse_list(const std::string& v, int* out) {
 }
 } // namespace
 
+const BattleCatalog& room_battles() { return s_cat; }
+
 int room_link_open() {
     room_link_close();
+    s_cat = BattleCatalog();
 #ifdef _WIN32
     WSADATA wd;
     if (WSAStartup(MAKEWORD(2, 2), &wd) != 0) return 0;
@@ -229,7 +276,7 @@ int room_link_open() {
 
 bool room_link_poll(RoomView& v) {
     if (s_link == INVALID_SOCKET) return false;
-    char buf[2048];
+    char buf[4096];
     std::string line;
     for (;;) {
         sockaddr_in from = {};
@@ -238,6 +285,8 @@ bool room_link_poll(RoomView& v) {
         if (n <= 0) break;
         if (from.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) continue;
         buf[n] = 0;
+        if (strncmp(buf, "TBMAPS 1 ", 9) == 0) { take_maps(buf + 9); continue; }
+        if (strncmp(buf, "TBTEXT 1 ", 9) == 0) { take_text(buf + 9); continue; }
         if (strncmp(buf, "TBROOM 1 ", 9) != 0) continue;
         line = buf;
         s_game = from;
