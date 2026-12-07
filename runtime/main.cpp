@@ -191,6 +191,7 @@ int main(int argc, char** argv) {
     netplay_start(argc, argv, exe); // --host / --join ...: the waiting room opens while the game boots
     discord_start();
 
+    if (g_settings.skip_intro) platform_restart_hide(); // straight to the main menu: logos and movies run unseen
     power_on(exe);
     { void platform_start_watchdog(); platform_start_watchdog(); }
     plog("starting game\n");
