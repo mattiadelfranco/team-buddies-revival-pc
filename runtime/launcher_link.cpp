@@ -9,7 +9,7 @@
 // The battles, once the menus have them (every 2 s): "TBMAPS 1 map:type/most,type/most;map:..." (BATTLE SELECT's maps:
 // each record's battle type as the records hold it and the most players) and "TBTEXT 1 limits=a|b|.. toys=a|b|.."
 // (the rows' words in the game's text, its language). The host's launcher answers with "battle TYPE MAP LIMIT TOYS"
-// (netplay_set_battle: it comes with START) or "battle off". With a battle from the launcher the window waits for the
+// (netplay_set_battle: it comes with START) or "battle off". When a session ends: "TBBYE 1 why". With a battle from the launcher the window waits for the
 // battle itself (the GAME overlay), not just the first frame of the match.
 // Between battles (a battle was played and the menus are back at BATTLE SELECT) the window hides again and the state
 // line says between=1; the host's launcher sends its next battle ("battle ...") and "next": the host's game puts it
@@ -118,6 +118,11 @@ std::string state_line() {
              L.percent, L.can_start ? 1 : 0, playing ? 1 : 0, in_battle ? 1 : 0, s_between ? 1 : 0,
              netplay_active() ? netplay_pings().players : L.count);
     std::string s = head;
+    // the battle so far: this machine's choice when it hosts, else what the host's Lobby said
+    const BattleSetup b = L.host || (netplay_active() && netplay_local_slot() == 0) ? netplay_battle_pick() : netplay_room_battle();
+    char pick[64];
+    snprintf(pick, sizeof pick, " pick=%d,%d,%d,%d,%d", b.on, b.type, b.map, b.limit, b.toys);
+    s += pick;
     s += " slot=";
     for (int k = 0; k < 6; k++) s += std::to_string(L.slot[k]) + (k < 5 ? "," : "");
     s += " ping=";
@@ -172,6 +177,13 @@ void launcher_link_start(int argc, char** argv) {
 }
 
 bool launcher_background() { return s_background; }
+
+void launcher_link_bye(const char* why) {
+    if (s_sock == NO_SOCK || !why) return;
+    std::string s = std::string("TBBYE 1 ") + why;
+    for (char& ch : s) if (ch == '\n' || ch == '\r') ch = ' ';
+    for (int i = 0; i < 2; i++) sendto(s_sock, s.data(), (int)s.size(), 0, (const sockaddr*)&s_to, sizeof s_to);
+}
 
 void launcher_link_input() {
     if (!s_next) return;
