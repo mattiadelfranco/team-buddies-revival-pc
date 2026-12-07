@@ -294,9 +294,10 @@ void platform_loading_sound(const s16* stereo, int frames); // fast loading: nev
 bool platform_loading_frame();        // the frame that begins now is part of a load (the same on every machine online)
 void platform_loading_reset();        // an online session begins: no load is under way
 bool platform_loading_hold();         // fast loading: this frame is not shown (the loading screen is, 30 times a second)
-void platform_restart_hide();         // the soft reset that ends a session runs unseen, unpaced and silent...
-void platform_restart_shown();        // ...up to the ONLINE screen (online_menu.cpp), then the game shows again
-bool platform_restart_hidden();       // such a restart is under way (gpu.cpp: the window keeps its last picture)
+void platform_restart_hide();         // the soft reset that ends a session, and with skip_intro the start of the
+                                      // program, run unseen, unpaced and silent...
+void platform_restart_shown();        // ...up to HOME or its ONLINE screen (online_menu.cpp), then the game shows again
+bool platform_restart_hidden();       // this frame is on that way (gpu.cpp: the window keeps its last picture)
 u64 gpu_flips();                      // frames the game has shown so far (its display start moved)
 bool gpu_frame_flat();                // widescreen 2D: the frame shown has no 3D (shown at 4:3)
 void fps_game_frame();                // the game flipped to a new frame (FPS counter)

@@ -62,7 +62,7 @@ struct Settings {
     bool multitap = false;     // emulate a multitap in port 1 (4 players)
     bool vibration = true;     // controller rumble
     bool analog_stick = true;  // the pad is a DualShock in analog mode: the left stick steers in any direction
-    bool skip_intro = true;    // press Start through the logo and intro movies at boot
+    bool skip_intro = true;    // the logos and intro movies at boot run unseen: the game opens at the main menu
     bool fast_loading = true;  // while the game reads the disc it runs unpaced (the loading screens go by quickly)
     bool check_updates = true; // the launcher looks for a newer release on GitHub when it opens
     std::string update_skip;   // a release's tag the launcher's update pop-up was told to skip ("v0.3.0")

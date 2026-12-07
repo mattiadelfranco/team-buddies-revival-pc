@@ -1563,8 +1563,8 @@ void online_menu_frame(CPU* c) {
         s.session = netplay_needs_leave();
         s.note = s_reopen_note;
         plog("online menu: opened after the restart\n");
-        platform_restart_shown();
     }
+    platform_restart_shown(); // HOME is up: the unseen way here (skip_intro, the restart after a session) ends
     {
         Game g(c);
         if (s.screen == ROOM) room_input(g, edge, L);

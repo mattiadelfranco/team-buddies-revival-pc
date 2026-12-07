@@ -232,7 +232,7 @@ bool settings_save(const std::string& path) {
         f << "vibration = " << b(s.vibration) << "\n";
         f << "; the controller's left stick steers in any direction (off: like the d-pad, 8 directions)\n";
         f << "analog_stick = " << b(s.analog_stick) << "\n";
-        f << "; skip the logos and intro movies at start\n";
+        f << "; open at the main menu: the logos and intro movies at start are not shown\n";
         f << "skip_intro = " << b(s.skip_intro) << "\n";
         f << "; loading screens go by as fast as the PC can run the game (it still reads the whole disc file)\n";
         f << "fast_loading = " << b(s.fast_loading) << "\n";
