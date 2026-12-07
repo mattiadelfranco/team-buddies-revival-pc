@@ -938,6 +938,7 @@ struct Flow {
     bool ready[FLOW_MAX] = {};
     bool gone[FLOW_MAX] = {}; // out of the online session: counts as ready
     bool go = false;         // TEAM SELECT was left to start the battle (not back to BATTLE SELECT)
+    bool setup_done = false; // the battle picked in the launcher (netplay_battle) is in BATTLE SELECT's rows
     struct Swap { u32 at = 0, old = 0; u8 code[8] = {}; } swaps[2]; // lines that read something else until the menus' frame is over
     int nswaps = 0;
     int players = 0;
@@ -1226,7 +1227,9 @@ void flow_pre(CPU* c) {
         flow_text(STR_CONTINUE, "START");
         const u16 arrows = PAD_LEFT | PAD_RIGHT;
         bool all = true, sound = false;
+        const bool from_launcher = netplay_battle().on != 0; // everyone ready at once, the battle starts by itself
         for (int i = 1; i < n; i++) {
+            if (from_launcher) f.ready[i] = true;
             if (netplay_player_gone(who[i]) || f.left[who[i]]) { f.ready[i] = f.gone[i] = true; continue; } // nobody waits for it
             const Keys k = in[who[i]];
             if (k.edge & PAD_CROSS) { f.ready[i] = !f.ready[i]; sound = true; }
@@ -1254,7 +1257,7 @@ void flow_pre(CPU* c) {
             plog("online menu: computer teams %s\n", f.bots ? "on" : "off");
         }
         if (in[0].edge & PAD_TRIANGLE) { f.go = false; out[0] = press_start; }                          // back to the battle
-        else if ((in[0].edge & (PAD_START | PAD_CROSS)) && all) { f.go = true; out[0] = press_start; } // the battle starts
+        else if (((in[0].edge & (PAD_START | PAD_CROSS)) || from_launcher) && all) { f.go = true; out[0] = press_start; } // the battle starts
         else { out[0] = Keys{(u16)(in[0].held & arrows), (u16)(in[0].edge & arrows)}; f.draw = DRAW_TEAMS; }
         flow_apply(n, out);
         if (sound) { Game g(c); g.sound(SND_SELECT); }
@@ -1267,6 +1270,17 @@ void flow_pre(CPU* c) {
         return;
     }
     flow_open(c, true); // every frame: the game may make its lists again
+    const BattleSetup bs = netplay_battle();
+    if (bs.on && !f.setup_done) { // the battle picked in the launcher: in the rows, then NEXT as the host pressed it
+        w16(BS_TYPE, bs.type);
+        w16(BS_MAP, bs.map);
+        w16(BS_LIMIT, bs.limit);
+        w16(BS_TOYS, bs.toys);
+        w16(BS_GHOSTS, 0);
+        f.setup_done = true;
+        plog("online menu: the battle from the launcher (type %d, map %d, limit %d, toys %d)\n", bs.type, bs.map, bs.limit, bs.toys);
+        in[0].edge |= PAD_CROSS;
+    }
     for (int p = 0; p < n; p++) // triangle (BACK, which did nothing here): DISBAND / LEAVE THE PARTY
         if ((in[p].edge & PAD_TRIANGLE) && !(p > 0 && netplay_player_gone(p))) { flow_ask(c, p); in[p].edge = 0; }
     if (in[0].edge & (PAD_CROSS | PAD_START)) { // NEXT

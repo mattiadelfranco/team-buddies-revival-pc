@@ -36,6 +36,14 @@ struct RoomView {
     int slot[6] = {}, ping[6] = {-1, -1, -1, -1, -1, -1}; // LobbySlot: 0 empty, 1 joining, 2 in, 3 ready; ms
     std::string code, error;
 };
+// BATTLE SELECT's choices as the game sends them (TBMAPS, TBTEXT): each map's records (battle type as the records
+// hold it, most players), and the words of the limits and the toys in the game's own text
+struct BattleCatalog {
+    bool have = false;
+    std::vector<std::vector<std::pair<int, int>>> maps; // by map index: {record type, most players}
+    std::vector<std::string> limits, toys;
+};
+const BattleCatalog& room_battles();
 int room_link_open();                 // a local port for the game's --control; 0: none
 bool room_link_poll(RoomView& v);     // the newest state line, if any came (true)
 void room_link_send(const char* cmd); // "start", "leave", "emote N"
