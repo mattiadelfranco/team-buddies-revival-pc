@@ -92,7 +92,8 @@ const u32 MAGIC = 0x504E4254; // "TBNP"
 // 16: the match server as input referee (ref_sync)
 // 17: Battle Hill's map variant redrawn, and with 3 or 4 players too (six.cpp: variant)
 // 18: computer teams online: the host's SQUARE in TEAM SELECT, and a player who left (online_menu.cpp: Flow::cpu)
-// 19: European disc: a session's games skip the language screen with English (rt_language; region_pal.inc: LNG)
+// 19: European disc: a session's games skip the language screen with English (rt_language; region_pal.inc: LNG), and
+//     every battle, toy and option is open there too (online_menu.cpp: flow_open's words on that build)
 const u16 PROTO = 19; // 4: the frames of a load take no input (netplay_sync);
                       // 5: views 3 and 4 take no time (online_view.cpp);
                       // 6: up to six players (six.cpp); 7: the teams' bases drawn for every battle (six.cpp: bases_online)
