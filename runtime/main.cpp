@@ -198,6 +198,7 @@ int main(int argc, char** argv) {
             fclose(f);
             return 0;
         }
+    launcher_link_start(argc, argv); // before the window: --background creates it hidden
     if (!platform_init()) fatal("Cannot create the game window");
     g_renderer = nullptr;
     icon_atlas_build(); // keyboard / Xbox button glyphs

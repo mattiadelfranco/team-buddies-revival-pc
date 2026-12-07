@@ -308,6 +308,7 @@ void platform_loading_sound(const s16* stereo, int frames) {
 // keeps a third of it (the target below) full of its silence, so the first sound after it does not meet an empty
 // queue (a crackle).
 bool platform_audio_take(int queued, int most) {
+    if (launcher_background()) return false; // the launcher's waiting room: the game is not heard until the match
     if (!s_fast) return queued < most;
     return s_loading && queued < (s_load_sound ? most : most / 3);
 }
@@ -758,6 +759,7 @@ void poll_input() {
         }
     }
     netplay_sync(); // online: replaces the pads with both players' input for this frame
+    launcher_link_tick();
     discord_tick();
 }
 

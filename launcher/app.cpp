@@ -25,7 +25,7 @@
 
 static const float kWinW = 1040, kWinH = 680;  // DIPs
 static const float kNavW = 248, kFooterH = 80;
-enum { TIMER_POLL = 1, TIMER_SNACK, TIMER_PROGRESS, TIMER_DLG_PAD };
+enum { TIMER_POLL = 1, TIMER_SNACK, TIMER_PROGRESS, TIMER_DLG_PAD, TIMER_ROOM };
 
 // ---------------------------------------------------------------- text helpers
 static std::wstring file_name(const std::wstring& p) {
@@ -339,8 +339,9 @@ void app_disc_chosen(const std::wstring& picked) {
 }
 
 // ---------------------------------------------------------------- game process
-static void start(const std::vector<std::string>& args);
+static void start(const std::vector<std::string>& args, bool hide = true);
 static void play() { start({}); }
+static void room_ended();
 
 // the game for the disc at hand (an unknown disc: the first one's, which says what it needs)
 static std::wstring game_name() {
@@ -352,8 +353,8 @@ static std::wstring game_name() {
     return name;
 }
 
-// args: the ONLINE page's room to go to (none: the game as usual)
-static void start(const std::vector<std::string>& args) {
+// args: the ONLINE page's room to go to (none: the game as usual); hide: the launcher hides at once
+static void start(const std::vector<std::string>& args, bool hide) {
     if (s_game) return;
     if (s_update == UPD_INSTALLING || s_update == UPD_RESTARTING) return; // the game's files may be mid-swap
     if (s_disc.state == 3 || s_disc.state == 0) { s_play_after_choose = true; choose_disc(); return; }
@@ -371,7 +372,7 @@ static void start(const std::vector<std::string>& args) {
     std::wstring err;
     online_list_stop(); // the game asks the server itself
     plat::text_input(false);
-    if (!plat::start_game(exe, s_dir, args, err)) {
+    if (!plat::start_game(exe, s_dir, args, err, hide)) {
         snack(L"Couldn't start the game (" + err + L").");
         SDL_InitSubSystem(SDL_INIT_GAMEPAD);
         return;
@@ -382,6 +383,7 @@ static void start(const std::vector<std::string>& args) {
 
 static void game_exited(int code) {
     s_game = false;
+    room_ended();
     settings_load(s_ini); // the game saves hotkey changes (F2-F11) on exit
     SDL_InitSubSystem(SDL_INIT_GAMEPAD);
     refresh_all();
@@ -567,6 +569,7 @@ enum Ids { // widget ids (segmented buttons use id*32+segment, keep these below 
     ID_BIND_DEV = 90, ID_BIND = 100, // ID_BIND + action * 8 + 0/1: key slots, 2/3: their clear buttons, 4: controller
     ID_ONLINE = 800, ID_ONL_QUICK, ID_ONL_PUBLIC, ID_ONL_PRIVATE, ID_ONL_JOIN, ID_ONL_CODE,
     ID_ONL_ROOM = 810, // + 0..11: the listed rooms' Join buttons
+    ID_ONL_START = 830, ID_ONL_LEAVE, ID_ONL_EMOTE, // ID_ONL_EMOTE + 0..3: quick chat
     ID_DLG = 900, ID_DLG_SKIP, ID_DLG_LATER, ID_DLG_UPDATE, ID_DLG_NOTES, // the update pop-up
 };
 
@@ -1512,10 +1515,102 @@ static void online_tick() {
     }
 }
 
+// the waiting room of the game started in the background: the game sends its state (launcher_link.cpp), the page
+// draws it and sends START and LEAVE back; the launcher hides once the match begins and shows when the game ends
+static bool s_room;
+static RoomView s_rv;
+
+static void room_ended() {
+    if (!s_room) return;
+    s_room = false;
+    s_rv = RoomView();
+    room_link_close();
+    plat::kill_timer(TIMER_ROOM);
+}
+
+static void room_tick() {
+    if (!s_room || !room_link_poll(s_rv)) return;
+    if (s_rv.playing) plat::hide_window(); // the match's window is up
+    plat::redraw();
+}
+
 static void online_go(std::vector<std::string> args) {
     args.push_back("--exit-after-session");
     s_list_on = false; // start() stops it; the page asks again when the launcher shows
-    start(args);
+    const int port = room_link_open();
+    if (!port) { start(args); return; } // no local link: the game shows its own waiting room
+    args.push_back("--background");
+    args.push_back("--control");
+    args.push_back(std::to_string(port));
+    s_room = true;
+    s_rv = RoomView();
+    start(args, false);
+    if (!s_game) { room_ended(); return; }
+    plat::set_timer(TIMER_ROOM, 100);
+}
+
+static void page_room() {
+    using namespace ui;
+    const float cx = content_x(), cw = content_w();
+    const RoomView& v = s_rv;
+    Rc rc = {cx, 132, cw, H - kFooterH - 132 - 16};
+    fill(rc, col::surface_container, 16);
+    const std::wstring kind = v.quick ? L"QUICK MATCH" : v.host ? L"YOUR ROOM" : L"WAITING ROOM";
+    text(kind, {rc.x + 24, rc.y + 20, 300, 18}, F_LABEL_SMALL, col::tertiary);
+    std::wstring code = v.code.empty() ? L"" : plat::from_utf8(v.code);
+    text(code.empty() ? L"No code yet" : L"Room " + code, {rc.x + 24, rc.y + 42, rc.w - 48, 44}, F_HEADLINE, col::on_surface);
+    std::wstring status;
+    switch (v.stage) {
+    case 1: status = v.quick ? L"Looking for a room..." : L"Asking the server for a room..."; break;
+    case 2: status = L"Connecting to the host..."; break;
+    case 3: status = L"Getting the host's memory cards: " + std::to_wstring(v.percent) + L"%"; break;
+    case 4: status = v.host ? (v.can_start ? L"Everyone's ready. Start when you like."
+                                           : L"Waiting for players. Send them the code, or they'll find the room in the list.")
+                            : L"Waiting for the host to start."; break;
+    case 5: status = L"Starting: the game shows in a moment."; break;
+    case 6: status = L"Leaving..."; break;
+    case 7: status = v.error.empty() ? std::wstring(L"The room is gone.") : plat::from_utf8(v.error); break;
+    default: status = !v.heard ? L"Starting the game in the background..." : v.playing ? L"Match in progress." : L"Starting the match..."; break;
+    }
+    text(status, {rc.x + 24, rc.y + 90, rc.w - 48, 22}, F_BODY, v.stage == 7 ? col::error : col::on_surface_variant);
+
+    // the players: a seat each, the room's size
+    static const u32 kTeam[] = {col::primary, col::tertiary, 0xFFFFB4AB, col::success, 0xFFE0B0FF, 0xFFFFCC80};
+    const int seats = std::clamp(v.slots, 2, 6);
+    const float sw = (rc.w - 48 - (seats - 1) * 10) / seats;
+    for (int k = 0; k < seats; k++) {
+        Rc s = {rc.x + 24 + k * (sw + 10), rc.y + 130, sw, 96};
+        const int st = v.slot[k];
+        fill(s, st ? col::surface_high : col::surface_low, 12);
+        if (st) fill({s.x, s.y, 6, s.h}, kTeam[k], 3);
+        text(L"P" + std::to_wstring(k + 1) + (k == v.me && st ? L"  (you)" : L""), {s.x + 16, s.y + 12, s.w - 24, 20}, F_LABEL,
+             st ? col::on_surface : col::on_surface_variant);
+        static const wchar_t* const kState[] = {L"Empty", L"Joining...", L"In", L"Ready"};
+        text(k == 0 && st ? L"Host" : kState[std::clamp(st, 0, 3)], {s.x + 16, s.y + 38, s.w - 24, 20}, F_BODY_SMALL,
+             st == 3 || (k == 0 && st) ? col::success : col::on_surface_variant);
+        if (st && k != v.me && v.ping[k] >= 0)
+            text(std::to_wstring(v.ping[k]) + L" ms", {s.x + 16, s.y + 62, s.w - 24, 20}, F_BODY_SMALL, col::on_surface_variant);
+    }
+
+    // quick chat, START (the host), LEAVE
+    const float by = rc.y + 250;
+    static const wchar_t* const kEmote[] = {L"GG", L"Wait", L"Go!", L"Thanks"};
+    float ex = rc.x + 24;
+    for (int i = 0; i < 4; i++) {
+        const float w = text_width(kEmote[i], F_LABEL) + 36;
+        if (button_tonal(ID_ONL_EMOTE + i, {ex, by, w, 40}, kEmote[i], 0, v.stage == 4 || v.stage == 3)) {
+            const std::string c = "emote " + std::to_string(i + 1);
+            room_link_send(c.c_str());
+        }
+        ex += w + 8;
+    }
+    const float lw = 110;
+    if (button_outlined(ID_ONL_LEAVE, {rc.r() - 24 - lw, by, lw, 40}, v.stage == 7 ? L"Back" : L"Leave", 0, v.stage != 6))
+        room_link_send("leave");
+    if (v.host && button_filled(ID_ONL_START, {rc.r() - 24 - lw - 12 - 140, by, 140, 40}, L"Start match", ic::play, v.can_start && v.stage == 4))
+        room_link_send("start");
+    text(L"The game window opens when the match starts, and this page comes back when it ends.",
+         {rc.x + 24, rc.b() - 40, rc.w - 48, 20}, F_BODY_SMALL, col::on_surface_variant);
 }
 
 void app_char(wchar_t c) {
@@ -1531,6 +1626,12 @@ void app_char(wchar_t c) {
 
 static void page_online() {
     using namespace ui;
+    if (s_room) { // the waiting room of the game started from here
+        plat::text_input(false);
+        page_header(L"Online", L"Up to six players over the internet.");
+        page_room();
+        return;
+    }
     online_tick();
     const float cx = content_x(), cw = content_w();
     const bool server = !g_settings.match_server.empty();
@@ -1811,6 +1912,23 @@ void app_shots(const std::wstring& dir) { // dir ends in the separator
         s_tab = s.tab;
         ui::snapshot(dir + L"launcher_" + s.name + L".png", draw, 2);
     }
+    { // the ONLINE page's waiting room, as a game in the background would send it
+        s_page = 3;
+        s_room = true;
+        s_rv = RoomView();
+        s_rv.heard = true;
+        s_rv.stage = 4;
+        s_rv.host = true;
+        s_rv.can_start = true;
+        s_rv.code = "XNBH7";
+        s_rv.count = 3;
+        s_rv.slots = 6;
+        s_rv.slot[0] = 3; s_rv.slot[1] = 3; s_rv.slot[2] = 1;
+        s_rv.ping[1] = 34; s_rv.ping[2] = 81;
+        ui::snapshot(dir + L"launcher_online_room.png", draw, 2);
+        s_room = false;
+        s_rv = RoomView();
+    }
     s_notes_scroll = 400; // the patch notes further down (snapshots step a whole second, so the scroll is there)
     ui::snapshot(dir + L"launcher_patch_notes_scrolled.png", draw, 2);
     s_notes_scroll = 0;
@@ -2020,6 +2138,7 @@ void app_timer(int id) {
     if (id == TIMER_DLG_PAD) { dlg_test(); dlg_pads(); return; } // draws only on a press
     if (id == TIMER_POLL) { check_pads(); check_saves(); cleanup_tick(); }
     if (id == TIMER_SNACK) plat::kill_timer(TIMER_SNACK); // the snackbar's time is up: draw it away
+    if (id == TIMER_ROOM) { room_tick(); return; }
     plat::redraw();
 }
 
@@ -2039,7 +2158,7 @@ void app_activated() {
 void app_key_enter() {
     if (s_dlg) { app_key_nav(NK_CHOOSE); return; } // the update pop-up's focused button
     if (s_page == 3) { // the ONLINE page: Enter joins the room whose code is typed
-        if (s_code.size() == 5 && s_disc.state == 1 && !g_settings.match_server.empty()) online_go({"--code", s_code});
+        if (!s_room && s_code.size() == 5 && s_disc.state == 1 && !g_settings.match_server.empty()) online_go({"--code", s_code});
         return;
     }
     if (!ui::popup_open() && (s_disc.state == 1 || s_disc.state == 2)) play(); // play() refuses during an update

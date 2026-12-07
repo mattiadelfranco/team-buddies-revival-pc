@@ -251,21 +251,25 @@ static bool spawn(const std::wstring& exe, const std::wstring& dir, const std::v
     posix_spawn_file_actions_destroy(&fa);
     return err == 0;
 }
-bool start_game(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args, std::wstring& err) {
+bool start_game(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args, std::wstring& err,
+                bool hide) {
     pid_t pid = 0;
     int e = 0;
     if (!spawn(exe, dir, args, pid, e)) {
         err = from_utf8(strerror(e));
         return false;
     }
-    if (s_window) SDL_HideWindow(s_window);
-    s_hidden = true;
+    if (hide) hide_window();
     std::thread([pid] {
         int st = 0;
         while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
         post(MSG_GAME_EXITED, WIFEXITED(st) ? WEXITSTATUS(st) : WIFSIGNALED(st) ? 128 + WTERMSIG(st) : 1);
     }).detach();
     return true;
+}
+void hide_window() {
+    if (s_window) SDL_HideWindow(s_window);
+    s_hidden = true;
 }
 int run_wait(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args) {
     pid_t pid = 0;

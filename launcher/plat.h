@@ -47,9 +47,12 @@ void screen_modes(int& desk_w, int& desk_h, std::vector<std::pair<int, int>>& si
 void open_folder(const std::wstring& dir);
 void open_url(const std::wstring& url);
 void choose_disc();             // a file dialog: app_disc_chosen(path) once one is picked
-// hides the launcher; app_game_exited(code). args: the game's command line after its name (the ONLINE page's
-// --code ABCDE, --exit-after-session ...)
-bool start_game(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args, std::wstring& err);
+// app_game_exited(code) once it ends. args: the game's command line after its name (the ONLINE page's --code ABCDE,
+// --background ...). hide: the launcher hides at once (the ONLINE page's background game: when its match begins,
+// hide_window)
+bool start_game(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args, std::wstring& err,
+                bool hide = true);
+void hide_window();             // the launcher out of the way while the game shows (game_ended brings it back)
 int run_wait(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args); // exit code, -1 not run
 void text_input(bool on);       // typed characters go to app_char while on (the ONLINE page's room code)
 void game_ended();              // shows the launcher again

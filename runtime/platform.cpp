@@ -755,6 +755,16 @@ void platform_present_movie(const u32* rgba, int w, int h, int stride, bool enab
     s_show_exact = false;
 }
 
+void platform_show_window() {
+    if (!s_hwnd) return;
+    ShowWindow(s_hwnd, SW_SHOW);
+    SetForegroundWindow(s_hwnd);
+    if (g_settings.display != DISPLAY_WINDOW) { // fullscreen waited for the window to show
+        s_full_mode = g_settings.display;
+        set_fullscreen(true);
+    }
+}
+
 void platform_hold_frame() {
     s_ctx->Flush(); // the frame's drawing goes to the GPU as a present would send it
     platform_frame_pace();
@@ -1129,13 +1139,13 @@ bool platform_init() {
     const bool hidden = hidden_run();
     if (!hidden) size_for_dpi(); // hidden test runs keep window_width x window_height pixels
     if (hidden) SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
-    else ShowWindow(s_hwnd, SW_SHOW);
+    else if (!launcher_background()) ShowWindow(s_hwnd, SW_SHOW); // --background: shown when the match begins
     if (!d3d_init()) fatal("Direct3D 11 is not available");
     if (hidden) {
         IDXGIDevice* dx = nullptr;
         if (SUCCEEDED(s_dev->QueryInterface(__uuidof(IDXGIDevice), (void**)&dx))) { dx->SetGPUThreadPriority(-7); dx->Release(); }
         plog("hidden test run: no window, no sound, low priority\n");
-    } else if (g_settings.display != DISPLAY_WINDOW) {
+    } else if (g_settings.display != DISPLAY_WINDOW && !launcher_background()) { // --background: at the match
         s_full_mode = g_settings.display;
         set_fullscreen(true);
     }

@@ -180,7 +180,8 @@ static std::wstring command_line(const std::wstring& exe, const std::vector<std:
     for (const std::string& a : args) cmd += L" \"" + from_utf8(a) + L"\"";
     return cmd;
 }
-bool start_game(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args, std::wstring& err) {
+bool start_game(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args, std::wstring& err,
+                bool hide) {
     std::wstring cmd = command_line(exe, args);
     STARTUPINFOW si = {sizeof si};
     PROCESS_INFORMATION pi = {};
@@ -190,10 +191,11 @@ bool start_game(const std::wstring& exe, const std::wstring& dir, const std::vec
     }
     CloseHandle(pi.hThread);
     s_game = pi.hProcess;
-    ShowWindow(s_hwnd, SW_HIDE);
+    if (hide) hide_window();
     if (HANDLE t = CreateThread(nullptr, 0, wait_game, s_game, 0, nullptr)) CloseHandle(t);
     return true;
 }
+void hide_window() { ShowWindow(s_hwnd, SW_HIDE); }
 int run_wait(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args) {
     std::wstring cmd = command_line(exe, args);
     STARTUPINFOW si = {sizeof si};

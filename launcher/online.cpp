@@ -12,6 +12,7 @@ typedef int socklen_t;
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <fcntl.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -177,4 +178,115 @@ OnlineList online_list() {
     if (!s_job) return OnlineList{};
     std::lock_guard<std::mutex> lk(s_job->m);
     return s_job->info;
+}
+
+// ---------------------------------------------------------------- the background game's waiting room
+namespace {
+SOCKET s_link = INVALID_SOCKET;
+sockaddr_in s_game = {}; // where the game's lines come from (its own socket)
+bool s_game_known = false;
+#ifdef _WIN32
+bool s_link_wsa = false;
+#endif
+
+void parse_list(const std::string& v, int* out) {
+    size_t p = 0;
+    for (int k = 0; k < 6 && p <= v.size(); k++) {
+        out[k] = atoi(v.c_str() + p);
+        const size_t c = v.find(',', p);
+        if (c == std::string::npos) break;
+        p = c + 1;
+    }
+}
+} // namespace
+
+int room_link_open() {
+    room_link_close();
+#ifdef _WIN32
+    WSADATA wd;
+    if (WSAStartup(MAKEWORD(2, 2), &wd) != 0) return 0;
+    s_link_wsa = true;
+#endif
+    s_link = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s_link == INVALID_SOCKET) return 0;
+    sockaddr_in a = {};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t al = sizeof a;
+    if (bind(s_link, (const sockaddr*)&a, sizeof a) != 0 || getsockname(s_link, (sockaddr*)&a, &al) != 0) {
+        room_link_close();
+        return 0;
+    }
+#ifdef _WIN32
+    u_long nb = 1;
+    ioctlsocket(s_link, FIONBIO, &nb);
+#else
+    fcntl(s_link, F_SETFL, fcntl(s_link, F_GETFL, 0) | O_NONBLOCK);
+#endif
+    s_game_known = false;
+    return ntohs(a.sin_port);
+}
+
+bool room_link_poll(RoomView& v) {
+    if (s_link == INVALID_SOCKET) return false;
+    char buf[2048];
+    std::string line;
+    for (;;) {
+        sockaddr_in from = {};
+        socklen_t fl = sizeof from;
+        const int n = (int)recvfrom(s_link, buf, sizeof buf - 1, 0, (sockaddr*)&from, &fl);
+        if (n <= 0) break;
+        if (from.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) continue;
+        buf[n] = 0;
+        if (strncmp(buf, "TBROOM 1 ", 9) != 0) continue;
+        line = buf;
+        s_game = from;
+        s_game_known = true;
+    }
+    if (line.empty()) return false;
+    RoomView r;
+    r.heard = true;
+    const size_t e = line.find(" error=");
+    if (e != std::string::npos) r.error = line.substr(e + 7);
+    const std::string head = line.substr(9, e == std::string::npos ? std::string::npos : e - 9);
+    size_t p = 0;
+    while (p < head.size()) {
+        size_t sp = head.find(' ', p);
+        if (sp == std::string::npos) sp = head.size();
+        const std::string kv = head.substr(p, sp - p);
+        p = sp + 1;
+        const size_t eq = kv.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string k = kv.substr(0, eq), val = kv.substr(eq + 1);
+        const int i = atoi(val.c_str());
+        if (k == "stage") r.stage = i;
+        else if (k == "host") r.host = i != 0;
+        else if (k == "quick") r.quick = i != 0;
+        else if (k == "code") r.code = val == "-" ? "" : val;
+        else if (k == "count") r.count = i;
+        else if (k == "me") r.me = i;
+        else if (k == "slots") r.slots = i;
+        else if (k == "percent") r.percent = i;
+        else if (k == "start") r.can_start = i != 0;
+        else if (k == "playing") r.playing = i != 0;
+        else if (k == "slot") parse_list(val, r.slot);
+        else if (k == "ping") parse_list(val, r.ping);
+    }
+    v = r;
+    return true;
+}
+
+void room_link_send(const char* cmd) {
+    if (s_link == INVALID_SOCKET || !s_game_known) return;
+    sendto(s_link, cmd, (int)strlen(cmd), 0, (const sockaddr*)&s_game, sizeof s_game);
+}
+
+void room_link_close() {
+    if (s_link != INVALID_SOCKET) closesocket(s_link);
+    s_link = INVALID_SOCKET;
+    s_game_known = false;
+#ifdef _WIN32
+    if (s_link_wsa) WSACleanup();
+    s_link_wsa = false;
+#endif
 }
