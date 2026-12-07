@@ -160,10 +160,10 @@ void choose_disc() {
     wchar_t buf[MAX_PATH] = L"";
     OPENFILENAMEW ofn = {sizeof ofn};
     ofn.hwndOwner = s_hwnd;
-    ofn.lpstrFilter = L"PlayStation disc image (*.cue)\0*.cue\0All files\0*.*\0";
+    ofn.lpstrFilter = L"Team Buddies disc image, the .cue file (*.cue)\0*.cue\0"; // the .cue lists the track files (.bin)
     ofn.lpstrFile = buf;
     ofn.nMaxFile = MAX_PATH;
-    ofn.lpstrTitle = L"Choose your Team Buddies disc image";
+    ofn.lpstrTitle = L"Choose the .cue file of your Team Buddies disc (USA or Europe)";
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     if (GetOpenFileNameW(&ofn)) app_disc_chosen(buf); // the dialog is modal: the answer is there when it returns
 }

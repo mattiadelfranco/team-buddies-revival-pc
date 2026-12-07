@@ -225,9 +225,18 @@ static void SDLCALL dialog_done(void*, const char* const* files, int) {
     SDL_PushEvent(&e);
 }
 void choose_disc() {
-    static const SDL_DialogFileFilter filters[] = {{"PlayStation disc image (*.cue)", "cue"}, {"All files", "*"}};
+    // only .cue files can be picked: the game opens the .cue, which lists the disc's track files (.bin)
+    static const SDL_DialogFileFilter filters[] = {{"Team Buddies disc image, the .cue file (*.cue)", "cue"}};
     if (s_dialog_open.exchange(true)) return; // one at a time
-    SDL_ShowOpenFileDialog(dialog_done, nullptr, s_window, filters, 2, nullptr, false);
+    static SDL_PropertiesID props;
+    if (!props) {
+        props = SDL_CreateProperties();
+        SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, (void*)filters);
+        SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, 1);
+        SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, "Choose the .cue file of your Team Buddies disc (USA or Europe)");
+    }
+    SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, s_window);
+    SDL_ShowFileDialogWithProperties(SDL_FILEDIALOG_OPENFILE, dialog_done, nullptr, props);
 }
 
 static bool spawn(const std::wstring& exe, const std::wstring& dir, const char* arg, pid_t& pid, int& err) {

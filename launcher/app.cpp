@@ -79,11 +79,12 @@ static int s_update = UPD_IDLE;
 static std::wstring s_update_tag;  // the newer release's version (UPD_AVAILABLE and after)
 static bool s_play_after_choose;   // Play was pressed with no disc: start once one is chosen
 
-struct DiscInfo { int state = 0; std::wstring title, detail, code; } static s_disc; // 0 none, 1 recognised, 2 other game, 3 missing
-// the discs the port knows: the boot executable's name in SYSTEM.CNF, the game's code (its save folder), the region.
-// The game itself accepts only the disc it was recompiled from; the launcher names what it sees.
-struct KnownDisc { const char* key; const wchar_t* code; const wchar_t* region; };
-static const KnownDisc k_discs[] = {{"SLUS_008.69", L"SLUS-00869", L"USA"}, {"SCES_029.86", L"SCES-02986", L"Europe"}};
+// the discs the port knows: the boot executable's name in SYSTEM.CNF, the game's code (its save folder), the region
+// and what the game recompiled from that disc is called after plat::kGameExe's name ("TeamBuddiesEU").
+// A game accepts only the disc it was recompiled from: the launcher starts the one of the disc it sees.
+struct KnownDisc { const char* key; const wchar_t* code; const wchar_t* region; const wchar_t* exe_suffix; };
+static const KnownDisc k_discs[] = {{"SLUS_008.69", L"SLUS-00869", L"USA", L""}, {"SCES_029.86", L"SCES-02986", L"Europe", L"EU"}};
+struct DiscInfo { int state = 0; std::wstring title, detail, code; const KnownDisc* known = nullptr; } static s_disc; // 0 none, 1 recognised, 2 other game, 3 missing
 static const wchar_t* const kDefaultCode = L"SLUS-00869";
 static std::wstring s_saves_root;   // savedata/ (or TB_CARD_DIR): s_saves is this + the disc's code
 struct SaveInfo { int count = 0; long long newest = 0; bool legacy = false; } static s_save;
@@ -165,6 +166,7 @@ static void check_disc() {
     s_disc.title = found ? L"Team Buddies (" + std::wstring(found->region) + L")" : L"Not Team Buddies";
     s_disc.detail = found ? file_name(path) + L" · " + found->code : file_name(path) + L" · the port needs " + needs;
     s_disc.code = found ? found->code : L"";
+    s_disc.known = found;
     s_saves = s_saves_root + (found ? found->code : kDefaultCode) + plat::kSep;
 }
 
@@ -289,7 +291,38 @@ static void refresh_all() {
 static void play();
 static void choose_disc() { plat::choose_disc(); }
 
-void app_disc_chosen(const std::wstring& path) {
+// the .cue that lists this track file, in its folder ("" if none): a .bin was picked instead of its .cue
+static std::wstring cue_of(const std::wstring& track) {
+    std::wstring want = file_name(track);
+    std::transform(want.begin(), want.end(), want.begin(), ::towlower);
+    for (const std::wstring& n : plat::list_files(dir_of(track), L".cue")) {
+        const std::wstring cue = dir_of(track) + file_name(n);
+        FILE* f = plat::open_file(cue, "rb");
+        if (!f) continue;
+        char line[1024];
+        bool lists = false;
+        while (!lists && fgets(line, sizeof line, f)) {
+            const std::string ln = line;
+            const size_t p = ln.find("FILE"), q0 = p == std::string::npos ? p : ln.find('"', p);
+            const size_t q1 = q0 == std::string::npos ? q0 : ln.find('"', q0 + 1);
+            if (q1 == std::string::npos) continue;
+            std::wstring name = file_name(plat::from_ini_path(ln.substr(q0 + 1, q1 - q0 - 1)));
+            std::transform(name.begin(), name.end(), name.begin(), ::towlower);
+            lists = name == want;
+        }
+        fclose(f);
+        if (lists) return cue;
+    }
+    return L"";
+}
+
+void app_disc_chosen(const std::wstring& picked) {
+    std::wstring path = picked, low = picked;
+    std::transform(low.begin(), low.end(), low.begin(), ::towlower);
+    if (low.size() < 4 || low.substr(low.size() - 4) != L".cue") { // the game opens the .cue (it lists the tracks)
+        path = cue_of(picked);
+        if (path.empty()) { snack(L"Pick the .cue file of the disc image, not " + file_name(picked) + L"."); return; }
+    }
     std::string a;
     if (!plat::to_ini_path(path, a)) { snack(L"That folder name has characters the game can't open. Move the disc image to a plain-named folder."); return; }
     g_settings.disc = a;
@@ -304,9 +337,20 @@ void app_disc_chosen(const std::wstring& path) {
 static void play() {
     if (s_game) return;
     if (s_update == UPD_INSTALLING || s_update == UPD_RESTARTING) return; // the game's files may be mid-swap
-    const std::wstring exe = s_dir + plat::kGameExe;
-    if (!exists(exe)) { snack(std::wstring(plat::kGameExe) + L" is missing from this folder."); return; }
     if (s_disc.state == 3 || s_disc.state == 0) { s_play_after_choose = true; choose_disc(); return; }
+    // the game recompiled from the disc at hand (an unknown disc: the first one's, which says what it needs)
+    std::wstring name = plat::kGameExe;
+    if (s_disc.known) {
+        const size_t dot = name.rfind(L'.');
+        name.insert(dot == std::wstring::npos ? name.size() : dot, s_disc.known->exe_suffix);
+    }
+    const std::wstring exe = s_dir + name;
+    if (!exists(exe)) {
+        snack(s_disc.known && s_disc.known->exe_suffix[0]
+                  ? L"This folder has no game for the " + std::wstring(s_disc.known->region) + L" disc (" + name + L" is missing)."
+                  : name + L" is missing from this folder.");
+        return;
+    }
     save();
     // let the game own the controllers while it runs
     if (SDL_WasInit(SDL_INIT_GAMEPAD)) SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
