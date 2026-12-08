@@ -346,6 +346,20 @@ bool inflate(const u8* in, size_t n, std::vector<u8>& out, size_t limit) {
     return inf.run();
 }
 
+std::vector<u8> make_tim(const std::vector<u32>& rgba, int pw, int ph, int w, int h) {
+    std::vector<u8> out(20 + (size_t)w * h * 2, 0);
+    const u32 head[5] = {0x10, 2, 12 + (u32)(w * h * 2), 0, (u32)w | (u32)h << 16};
+    memcpy(out.data(), head, 20);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const u32 c = rgba[(size_t)(y * ph / h) * pw + (size_t)(x * pw / w)];
+            u16 v = (u16)(((c >> 3) & 31) | (((c >> 11) & 31) << 5) | (((c >> 19) & 31) << 10));
+            if (!v) v = 0x8000;
+            memcpy(&out[20 + 2 * ((size_t)y * w + x)], &v, 2);
+        }
+    return out;
+}
+
 bool unzip_each(const std::vector<u8>& zip, u32 max_files, u64 max_bytes,
                 const std::function<bool(const std::string&, u32, std::vector<u8>&)>& fn, std::string& err) {
     const size_t n = zip.size();
@@ -598,20 +612,12 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
         const u32 at = rd32(&out.level[8 + 40 * i + 32]), size = rd32(&out.level[8 + 40 * i + 36]);
         if ((u64)at + size > out.level.size()) { err = "the level's BIND is damaged"; return false; }
     }
-    if (loading) {   // the loading picture: scaled to 640 x 512 (nearest), as a 15-bit TIM like the game's own
+    if (loading) {   // the loading picture: made a TIM when the disc's size is known (cdrom.cpp)
         Image img;
         if (!png_read(loading->data(), loading->size(), img) || img.w < 1 || img.h < 1) { err = "loading.png is not a PNG this game reads"; return false; }
-        const int W = 640, H = 512;
-        out.loading.assign(20 + W * H * 2, 0);
-        const u32 head[5] = {0x10, 2, 12 + W * H * 2, 0, (u32)W | (u32)H << 16};
-        memcpy(out.loading.data(), head, 20);
-        for (int y = 0; y < H; y++)
-            for (int x = 0; x < W; x++) {
-                const u32 c = img.rgba[(size_t)(y * img.h / H) * img.w + (size_t)(x * img.w / W)];
-                u16 v = (u16)(((c >> 3) & 31) | (((c >> 11) & 31) << 5) | (((c >> 19) & 31) << 10));
-                if (!v) v = 0x8000;   // 0 is transparent to the GPU: black stays black
-                memcpy(&out.loading[20 + 2 * ((size_t)y * W + x)], &v, 2);
-            }
+        out.loading = std::move(img.rgba);
+        out.loading_w = img.w;
+        out.loading_h = img.h;
     }
     out.hash = fnv(bytes.data(), bytes.size());
     return true;

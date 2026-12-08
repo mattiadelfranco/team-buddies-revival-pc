@@ -657,20 +657,22 @@ static void pack_build(Pack& p) {
         e.mode = r.first;
         p.served.push_back(e);
     }
-    if (!p.map.loading.empty()) p.served.push_back({0, p.map.loading});   // entry 0: given when the game asks (cd_dat_load)
+    if (!p.map.loading.empty())   // entry 0: given when the game asks (cd_dat_load); the disc's size: 640 x 512 or 480
+        p.served.push_back({0, tbmap::make_tim(p.map.loading, p.map.loading_w, p.map.loading_h, 640,
+                                               strcmp(game_region(), "Europe") == 0 ? 512 : 480)});
     u32 at = 0;
     for (Served& e : p.served) { e.at = at; at += (u32)((e.data.size() + 2047) / 2048); }
     p.sectors = at;
 }
 
 // SYS 8003C508, the game loads BUDDIES.DAT entry n (8003C4E0, after it waited for the drive): the first loading
-// picture it asks for after BATTLE SELECT's START (a 640 x 512 picture, 655380 or 655384 bytes; the battle's loading
-// screen) is the picked custom level's loading.png, while it is picked
+// picture it asks for after BATTLE SELECT's START (640 x 512 on the European discs, 640 x 480 on the USA one: 655380
+// or 614420 bytes, a few more with padding; the battle's loading screen) is the picked custom level's loading.png, while it is picked
 void cd_dat_load(u32 n) {
     const u32 k = s_pack_pick.load(std::memory_order_relaxed);
     if (!k || !s_loading_due || n == 0 || n == s_loading_entry) return;
     const u32 size = mem_read32(DAT_INDEX + 8 * n + 4);
-    if (size != 655380 && size != 655384) return;
+    if (size != 655380 && size != 655384 && size != 614420 && size != 614424) return;   // 640 x 512 or 480, 15-bit
     s_loading_due = false;
     const Pack& p = s_packs[k - 1];
     for (const Served& e : p.served)

@@ -47,7 +47,8 @@ struct Map {
     std::vector<std::pair<int, int>> crates;   // format 2: the 6 crates' toys (normal, mega), 0-179 (TOYS.BIN); empty: the game's
     std::vector<std::pair<u32, std::vector<u8>>> rules;          // format 2: rules/<type>.bin, a mission script per Mode
     std::vector<std::pair<std::string, std::vector<u8>>> units;  // format 2: units/ST*.BIN, unit stats by file name
-    std::vector<u8> loading;   // format 2: loading.png as the game's loading picture (TIM, 640 x 512, 15-bit), empty none
+    std::vector<u32> loading;  // format 2: loading.png's pixels (RGBA8), loading_w x loading_h; empty none
+    int loading_w = 0, loading_h = 0;
     int music = -1;            // format 2: the battle music, one of the game's 8 tracks (TEAMBUDG.XA's channels); -1 the base map's
     std::vector<u8> level;     // the BIND
     std::vector<std::pair<u64, std::vector<u8>>> textures;   // textures/<16 hex digits>.png: texture pictures (texpack.h)
@@ -81,6 +82,10 @@ bool inflate(const u8* in, size_t n, std::vector<u8>& out, size_t limit);
 u32 crc32(const u8* p, size_t n, u32 c = 0);
 
 struct Image { int w = 0, h = 0; std::vector<u32> rgba; };   // RGBA8 (r in the low byte), straight alpha
+// pixels (RGBA8) scaled to w x h (nearest) as a 15-bit TIM, the game's loading pictures' kind (640 x 512 on the
+// European discs, 640 x 480 on the USA one); black stays black (0 would be transparent)
+std::vector<u8> make_tim(const std::vector<u32>& rgba, int pw, int ph, int w, int h);
+
 // PNG (8-bit gray, gray+alpha, RGB, RGBA; palette of 1-8 bits; not interlaced) into img. False for another kind.
 bool png_read(const u8* data, size_t n, Image& img);
 // img as a PNG (RGBA8, stored without compression)
