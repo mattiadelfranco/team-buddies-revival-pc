@@ -206,7 +206,7 @@ struct MapVariant {
 const u16 HILL_LEVEL = 0x1;   // Battle Hill (CFG +16)
 
 const MapVariant* variant() {
-    if (mem_read16(CFG + 18) != 1 || extra_on()) return nullptr;   // Four Fords is level 8 too
+    if (mem_read16(CFG + 18) != 1 || extra_on() || pack_on()) return nullptr;   // Four Fords, custom levels: their base map's level too
     const u16 level = mem_read16(CFG + 16);
     // asked while the level loads, before six_hill_level: from the session and the match setup, as it does
     const int nt = mem_read16(CFG + 4);
