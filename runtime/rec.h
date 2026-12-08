@@ -238,6 +238,7 @@ u64 cd_dat_hash();  // BUDDIES.DAT's index and level entries as on the disc (an 
 u32 extra_file(u32 file);
 u32 extra_rec(u32 file);   // the map whose battle records BATTLE SELECT reads for file (a custom level's own, in MAPS_TABLE)
 void maps_table();         // MNU 800CC0E4: the map table loaded; the copy with the custom levels' battles
+void cd_dat_load(u32 n);   // SYS 8003C508: BUDDIES.DAT entry n is loaded (a custom level's loading picture)
 u32 extra_type(u32 file, u32 type);
 u32 extra_last(u32 type);
 u32 extra_last_menu();

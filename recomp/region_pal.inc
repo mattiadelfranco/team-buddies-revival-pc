@@ -32,6 +32,7 @@ static Patch k_patches[] = {
     {"GAME", 0x800EC9BCu, nullptr, "if (g_six) c->r[18] = six_zone_team(c->r[18]);"},
     // BATTLE SELECT's list of maps is in: online with 3-6 players Battle Hill too (six.cpp)
     {"MNU", 0x800CE5D8u, nullptr, "six_menu_maps(); maps_table();"},
+    {"SYS", 0x8003D25Cu, nullptr, "cd_dat_load(c->r[16]);"},   // 8003C4E0 loads BUDDIES.DAT entry s0 (cdrom.cpp)
     // the map's bases and the teams' first units: copies with a base and a row for every team (also on Battle Hill
     // online with 3 or 4 teams: six_hill, set at the level's objects by six_hill_level)
     {"GAME", 0x800E5424u, nullptr, "if (g_six || six_hill()) six_bases(c);"},

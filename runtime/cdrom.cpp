@@ -250,6 +250,14 @@ u32 extra_last(u32 type) {
 // the same for the type on BATTLE SELECT's type row
 u32 extra_last_menu() { return extra_last(mem_read32(MENU_TYPES + 4 * (mem_read16(MENU_TYPE) & 3u))); }
 
+static u32 s_loading_entry, s_loading_was[2];   // the picture entry pointing at the package's, 0 none
+static bool s_loading_due;                       // START was pressed: the next picture is the loading screen
+static void loading_restore() {
+    if (!s_loading_entry) return;
+    mem_write32(DAT_INDEX + 8 * s_loading_entry, s_loading_was[0]);
+    mem_write32(DAT_INDEX + 8 * s_loading_entry + 4, s_loading_was[1]);
+    s_loading_entry = 0;
+}
 // a package picked (1 + its index) or none (0): the base map's index entry points at the package's sectors, or is
 // the game's own again
 static void pack_pick(u32 k) {
@@ -257,7 +265,9 @@ static void pack_pick(u32 k) {
     if (was == k) return;
     if (was) {
         Pack& p = s_packs[was - 1];
+        loading_restore();
         for (size_t i = p.served.size(); i-- > 0;) {
+            if (!p.served[i].entry) continue;
             mem_write32(DAT_INDEX + 8 * p.served[i].entry, p.served[i].was[0]);
             mem_write32(DAT_INDEX + 8 * p.served[i].entry + 4, p.served[i].was[1]);
         }
@@ -267,6 +277,7 @@ static void pack_pick(u32 k) {
     if (k) {
         Pack& p = s_packs[k - 1];
         for (Served& e : p.served) {
+            if (!e.entry) continue;
             e.was[0] = mem_read32(DAT_INDEX + 8 * e.entry);
             e.was[1] = mem_read32(DAT_INDEX + 8 * e.entry + 4);
             mem_write32(DAT_INDEX + 8 * e.entry, p.lba + e.at - s_dat);
@@ -285,6 +296,7 @@ void extra_pick(CPU* c) {
     if (k) c->r[2] = EXTRA_AS;
     const Pack* p = pack_of(f);
     pack_pick(p ? (u32)(p - s_packs.data()) + 1 : 0);
+    s_loading_due = p != nullptr;
     if (p) c->r[2] = (u32)p->map.base;
 }
 
@@ -576,9 +588,32 @@ static void pack_build(Pack& p) {
             if (ok) p.served.push_back({s_config_entry, tbmap::make_bind(files)});
         }
     }
+    if (!p.map.loading.empty()) p.served.push_back({0, p.map.loading});   // entry 0: given when the game asks (cd_dat_load)
     u32 at = 0;
     for (Served& e : p.served) { e.at = at; at += (u32)((e.data.size() + 2047) / 2048); }
     p.sectors = at;
+}
+
+// SYS 8003C508, the game loads BUDDIES.DAT entry n (8003C4E0, after it waited for the drive): the first loading
+// picture it asks for after BATTLE SELECT's START (a 640 x 512 picture, 655380 or 655384 bytes; the battle's loading
+// screen) is the picked custom level's loading.png, while it is picked
+void cd_dat_load(u32 n) {
+    const u32 k = s_pack_pick.load(std::memory_order_relaxed);
+    if (!k || !s_loading_due || n == 0 || n == s_loading_entry) return;
+    const u32 size = mem_read32(DAT_INDEX + 8 * n + 4);
+    if (size != 655380 && size != 655384) return;
+    s_loading_due = false;
+    const Pack& p = s_packs[k - 1];
+    for (const Served& e : p.served)
+        if (e.entry == 0) {
+            loading_restore();
+            s_loading_entry = n;
+            s_loading_was[0] = mem_read32(DAT_INDEX + 8 * n);
+            s_loading_was[1] = size;
+            mem_write32(DAT_INDEX + 8 * n, p.lba + e.at - s_dat);
+            mem_write32(DAT_INDEX + 8 * n + 4, (u32)e.data.size());
+            plog("cd: %s: its loading picture in place of entry %u\n", p.map.name.c_str(), n);
+        }
 }
 
 static void cd_packs() {

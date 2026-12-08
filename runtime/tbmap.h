@@ -45,6 +45,7 @@ struct Map {
     u32 modes = 0;             // Mode bits asked for (0: all the base map has); with battles, theirs
     std::vector<Battle> battles;   // format 2: the battles offered (empty: the base map's)
     std::vector<std::pair<int, int>> crates;   // format 2: the 6 crates' toys (normal, mega), 0-179 (TOYS.BIN); empty: the game's
+    std::vector<u8> loading;   // format 2: loading.png as the game's loading picture (TIM, 640 x 512, 15-bit), empty none
     int music = -1;            // format 2: the battle music, one of the game's 8 tracks (TEAMBUDG.XA's channels); -1 the base map's
     std::vector<u8> level;     // the BIND
     std::vector<std::pair<u64, std::vector<u8>>> textures;   // textures/<16 hex digits>.png: texture pictures (texpack.h)

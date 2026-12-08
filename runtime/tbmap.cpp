@@ -440,12 +440,14 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
         }
     const std::vector<u8>* manifest = nullptr;
     const std::vector<u8>* whole = nullptr;
+    const std::vector<u8>* loading = nullptr;
     std::vector<std::pair<std::string, std::vector<u8>>> parts;
     for (const auto& f : files) {
         if (f.first.compare(0, top.size(), top)) continue;
         const std::string rel = lower(f.first.substr(top.size()));
         if (rel == "manifest.json") manifest = &f.second;
         else if (rel == "level.bind") whole = &f.second;
+        else if (rel == "loading.png") loading = &f.second;
         else if (rel.compare(0, 6, "level/") == 0 && rel.find('/', 6) == std::string::npos) parts.push_back(f);
         else if (rel.compare(0, 9, "textures/") == 0 && rel.size() == 9 + 20 && rel.compare(25, 4, ".png") == 0) {
             u64 h = 0;
@@ -580,6 +582,21 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
     for (u32 i = 0; i < 7; i++) {
         const u32 at = rd32(&out.level[8 + 40 * i + 32]), size = rd32(&out.level[8 + 40 * i + 36]);
         if ((u64)at + size > out.level.size()) { err = "the level's BIND is damaged"; return false; }
+    }
+    if (loading) {   // the loading picture: scaled to 640 x 512 (nearest), as a 15-bit TIM like the game's own
+        Image img;
+        if (!png_read(loading->data(), loading->size(), img) || img.w < 1 || img.h < 1) { err = "loading.png is not a PNG this game reads"; return false; }
+        const int W = 640, H = 512;
+        out.loading.assign(20 + W * H * 2, 0);
+        const u32 head[5] = {0x10, 2, 12 + W * H * 2, 0, (u32)W | (u32)H << 16};
+        memcpy(out.loading.data(), head, 20);
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                const u32 c = img.rgba[(size_t)(y * img.h / H) * img.w + (size_t)(x * img.w / W)];
+                u16 v = (u16)(((c >> 3) & 31) | (((c >> 11) & 31) << 5) | (((c >> 19) & 31) << 10));
+                if (!v) v = 0x8000;   // 0 is transparent to the GPU: black stays black
+                memcpy(&out.loading[20 + 2 * ((size_t)y * W + x)], &v, 2);
+            }
     }
     out.hash = fnv(bytes.data(), bytes.size());
     return true;
