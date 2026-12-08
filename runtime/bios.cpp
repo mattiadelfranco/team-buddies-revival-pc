@@ -495,9 +495,9 @@ void bios_boot(const std::vector<u8>& exe) {
     ram_put(taddr, &exe[0x800], tsize);
     ram_fill(baddr, 0, bsize);
     // The SN startup (__SN_ENTRY_POINT) puts the stack at the top of RAM and the heap under it, from the RAM size
-    // word the program carries: 2 MB. Told the port's RAM size instead (rec.h), the game's heap (SYS's allocator)
-    // has the 14 MB above the console's 2 MB too, for custom levels (maps/*.tbmap).
-    if (rd32(RAM_SIZE_WORD) == 0x200000) wr32(RAM_SIZE_WORD, RAM_BYTES);
+    // word the program carries: 2 MB. Told the port's RAM size instead (rec.h; less the port's own top 1 MB), the
+    // game's heap (SYS's allocator) has 13 MB more, for custom levels (maps/*.tbmap).
+    if (rd32(RAM_SIZE_WORD) == 0x200000) wr32(RAM_SIZE_WORD, PORT_RAM & RAM_MASK);
     g_cpu.r[28] = gp;
     g_cpu.r[29] = sp;
     g_cpu.r[30] = sp;

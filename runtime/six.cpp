@@ -1153,6 +1153,18 @@ void six_menu_maps() {
     }
 }
 
+// ENG 8006D3C8, before a placed unit (PLD block 6) gets its place: is a pool full, the list of units or the placed
+// units' (NPC_UNITS, rec.h)? Each list: u32 places, u32 in use. Then the unit is left out, as the game does no check.
+bool unit_pools_full() {
+    const u32 lists[2] = {UNITS, UNITS + 0x18};
+    for (u32 l : lists)
+        if (mem_read32(l + 4) >= mem_read32(l)) {
+            plog("level: a placed unit is left out, %s is full (%u places)\n", l == UNITS ? "the list of units" : "the placed units' pool", mem_read32(l));
+            return true;
+        }
+    return false;
+}
+
 // ENG 800713C4, a buddy from a crate: is there room for one more in team t? (If not the game does what it does for a team
 // of four.) With g_six there are places for 24 units (recomp.cpp moves them to SIX_UNITS): six teams of four. Every team
 // keeps two places: one with a single buddy can always get another. With GHOSTS in a Death Match a team down to one

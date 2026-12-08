@@ -36,6 +36,12 @@ void rt_events(CPU* c);
 // The game finds its size at start (bios.cpp: the SN startup's RAM size word) and gives what is above its 2 MB to its
 // heap. 16 MB is the most the console's DMA can reach: its addresses, and the GPU's linked lists, are 24 bits.
 constexpr u32 RAM_BYTES = 0x01000000, RAM_MASK = RAM_BYTES - 1;
+// The top 1 MB is the port's: the game is told its RAM ends below it (bios.cpp), so its heap and stack never reach it.
+constexpr u32 PORT_RAM = 0x80000000u + RAM_BYTES - 0x100000;
+// The units placed by a level (PLD block 6: farmers, legionnaires, yetis, mechs ...) live in a pool of 9 places
+// (GAME 800E0F5C); custom levels may place more: 24 places of 904 bytes at PORT_RAM (recomp.cpp patches, all builds).
+const u32 NPC_UNITS = PORT_RAM, NPC_PLACES = 24;
+bool unit_pools_full();   // ENG 8006D3C8: no place for one more placed unit (it is left out, as when a pool is full)
 extern u8* g_ram;
 extern u8 g_scratch[1024]; // data cache used as scratchpad
 
