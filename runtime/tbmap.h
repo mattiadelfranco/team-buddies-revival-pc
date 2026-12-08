@@ -24,17 +24,26 @@ typedef uint8_t u8;
 typedef uint32_t u32;
 typedef uint64_t u64;
 
-const int FORMAT = 1;                       // the newest manifest format this build reads
+const int FORMAT = 2;                       // the newest manifest format this build reads (docs/TBMAP_FORMAT.md)
 const u32 MAX_LEVEL_BYTES = 8u << 20;       // a level's BIND, at most (main RAM is 16 MB, rec.h)
 const u32 MAX_PACKAGE_BYTES = 32u << 20;    // a .tbmap file, at most
 
 enum Mode : u32 { DEATHMATCH = 1, BOMBBALL = 2, DOMINATION = 4, CAPTURE = 8 };
 
+// format 2: one battle BATTLE SELECT offers on the level (a record of its map table, cdrom.cpp)
+struct Battle {
+    u32 mode = 0;              // one Mode
+    int players = 4;           // the most players (2 to 6)
+    int rules = -1;            // the game's map (0-45) whose battle of this type gives the rules (its mission script);
+                               // -1: the base map's, else the first of the game's maps that has the type
+};
+
 struct Map {
     std::string file;          // where it was read from
     std::string id, version, name, author, description;
     int base = -1;             // BATTLE SELECT map the level stands in for
-    u32 modes = 0;             // Mode bits asked for (0: all the base map has)
+    u32 modes = 0;             // Mode bits asked for (0: all the base map has); with battles, theirs
+    std::vector<Battle> battles;   // format 2: the battles offered (empty: the base map's)
     std::vector<u8> level;     // the BIND
     std::vector<std::pair<u64, std::vector<u8>>> textures;   // textures/<16 hex digits>.png: texture pictures (texpack.h)
     u64 hash = 0;              // FNV-1a of the whole .tbmap file: the same package on every machine

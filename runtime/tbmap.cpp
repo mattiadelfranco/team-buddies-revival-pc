@@ -484,14 +484,47 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
         return false;
     }
     out.base = (int)base->num;
+    auto mode_of = [](const Json& v) -> u32 {
+        const std::string s = v.kind == Json::STR ? lower(v.str) : "";
+        return s == "deathmatch" ? DEATHMATCH : s == "bombball" ? BOMBBALL : s == "domination" ? DOMINATION : s == "capture" ? CAPTURE : 0;
+    };
     if (const Json* modes = m.get("modes")) {
         if (modes->kind != Json::ARR) { err = "manifest.json: \"modes\" must be a list"; return false; }
         for (const Json& v : modes->arr) {
-            const std::string s = v.kind == Json::STR ? lower(v.str) : "";
-            const u32 bit = s == "deathmatch" ? DEATHMATCH : s == "bombball" ? BOMBBALL : s == "domination" ? DOMINATION :
-                            s == "capture" ? CAPTURE : 0;
-            if (!bit) { err = "manifest.json: unknown mode \"" + s + "\""; return false; }
+            const u32 bit = mode_of(v);
+            if (!bit) { err = "manifest.json: unknown mode \"" + (v.kind == Json::STR ? v.str : std::string("?")) + "\""; return false; }
             out.modes |= bit;
+        }
+    }
+    // format 2: {"type": "capture", "players": 4, "rules": 6}, one per battle type
+    if (const Json* battles = m.get("battles")) {
+        if (battles->kind != Json::ARR || battles->arr.empty() || battles->arr.size() > 4) {
+            err = "manifest.json: \"battles\" must be a list of 1 to 4 battles";
+            return false;
+        }
+        out.modes = 0;
+        for (const Json& b : battles->arr) {
+            const Json* t = b.kind == Json::OBJ ? b.get("type") : nullptr;
+            Battle bt;
+            bt.mode = t ? mode_of(*t) : 0;
+            if (!bt.mode) { err = "manifest.json: a battle's \"type\" must be deathmatch, bombball, domination or capture"; return false; }
+            if (out.modes & bt.mode) { err = "manifest.json: two battles of the same type"; return false; }
+            if (const Json* pl = b.get("players")) {
+                if (pl->kind != Json::NUM || pl->num != (int)pl->num || pl->num < 2 || pl->num > 6) {
+                    err = "manifest.json: a battle's \"players\" must be 2 to 6";
+                    return false;
+                }
+                bt.players = (int)pl->num;
+            }
+            if (const Json* r = b.get("rules")) {
+                if (r->kind != Json::NUM || r->num != (int)r->num || r->num < 0 || r->num > 45) {
+                    err = "manifest.json: a battle's \"rules\" must be one of the game's maps, 0 to 45";
+                    return false;
+                }
+                bt.rules = (int)r->num;
+            }
+            out.modes |= bt.mode;
+            out.battles.push_back(bt);
         }
     }
     if (whole) {

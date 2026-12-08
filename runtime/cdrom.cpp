@@ -141,10 +141,93 @@ u32 extra_file(u32 file) {
     return is_extra(file) ? EXTRA_AS : file;
 }
 
+// BATTLE SELECT's map table (MNU file 2, loaded at MNU 800CC0C0; MAP_TABLE points at it): a u16 at +2 the number of
+// maps (46), then from +4 per map a u16 count and a u16 first record (in 4-byte units from the table's start); a
+// record is u8 most players, u8 battle type (1 death match, 2 capture, 3 domination, 4 bomb ball; 0 and 5 the game's
+// own), u16 mission (the battle's script: BUDDIES.DAT entry 559 + mission, its team rules and win conditions).
+// Custom levels of format 2 (tbmap::Battle) have battles of their own: the table is copied to MAPS_TABLE (the port's
+// RAM) with an entry for every BATTLE SELECT file, the custom levels' made from their battles (the mission of the
+// rules map's battle of that type), and MAP_TABLE points at the copy. A custom level without battles gets its base
+// map's entry: its records, filtered by its modes (extra_type). Every machine of a session has the same view
+// (s_view), so the same copy.
+static const u32 MAP_TABLE = ra(0x800CDBB4u);
+static bool s_maps_copied;   // MAP_TABLE is the copy
+static u32 record_type(u32 mode) {
+    return mode == tbmap::DEATHMATCH ? 1u : mode == tbmap::CAPTURE ? 2u : mode == tbmap::DOMINATION ? 3u : mode == tbmap::BOMBBALL ? 4u : 0u;
+}
+void maps_table() {
+    s_maps_copied = false;
+    const u32 a = mem_read32(MAP_TABLE) & RAM_MASK;
+    if (!g_extra || s_view.empty() || !a || a >= RAM_BYTES - 0x1000) return;
+    const u32 t = 0x80000000u | a, maps = mem_read16(t + 2);
+    if (maps == 0 || maps > EXTRA_FILE) return;
+    u32 end = 1 + maps;   // the original's records: from 1 + maps to end (4-byte units)
+    for (u32 m = 0; m < maps; m++) end = std::max(end, (u32)(mem_read16(t + 6 + 4 * m) + mem_read16(t + 4 + 4 * m)));
+    const u32 files = EXTRA_FILE + s_extras + (u32)s_view.size(), head = 1 + files, shift = head - (1 + maps);
+    u32 extra = 0;
+    for (u32 v : s_view) extra += (u32)s_packs[v].map.battles.size();
+    if ((head + (end - 1 - maps) + extra) * 4 > MAPS_TABLE_BYTES) { plog("cd: map table: too big for the copy\n"); return; }
+    // the mission of a game map's battle of a record type, -1 none
+    auto mission = [&](u32 m, u32 type) -> int {
+        if (m >= maps) return -1;
+        const u32 n = mem_read16(t + 4 + 4 * m), first = mem_read16(t + 6 + 4 * m);
+        for (u32 r = 0; r < n && r < 16; r++)
+            if (mem_read8(t + (first + r) * 4 + 1) == type) return (int)mem_read16(t + (first + r) * 4 + 2);
+        return -1;
+    };
+    const u32 c = MAPS_TABLE;
+    mem_write32(c, mem_read32(t));
+    for (u32 m = 0; m < files; m++) mem_write32(c + 4 + 4 * m, 0);
+    for (u32 m = 0; m < maps; m++) {
+        mem_write16(c + 4 + 4 * m, mem_read16(t + 4 + 4 * m));
+        mem_write16(c + 6 + 4 * m, (u16)(mem_read16(t + 6 + 4 * m) + shift));
+    }
+    for (u32 r = 1 + maps; r < end; r++) mem_write32(c + 4 * (r + shift), mem_read32(t + 4 * r));
+    u32 next = end + shift;
+    for (u32 i = 0; i < s_view.size(); i++) {
+        const tbmap::Map& p = s_packs[s_view[i]].map;
+        const u32 at = c + 4 + 4 * (EXTRA_FILE + s_extras + i);
+        if (p.battles.empty()) {   // the base map's
+            mem_write32(at, mem_read32(c + 4 + 4 * (u32)p.base));
+            continue;
+        }
+        const u32 first = next;
+        for (const tbmap::Battle& b : p.battles) {
+            const u32 type = record_type(b.mode);
+            int ms = mission(b.rules >= 0 ? (u32)b.rules : (u32)p.base, type);
+            for (u32 m = 0; ms < 0 && m < maps; m++) ms = mission(m, type);
+            if (ms < 0) { plog("cd: %s: no battle of type %u in the game to take the rules from\n", p.name.c_str(), type); continue; }
+            mem_write8(c + 4 * next, (u8)b.players);
+            mem_write8(c + 4 * next + 1, (u8)type);
+            mem_write16(c + 4 * next + 2, (u16)ms);
+            plog("cd: %s: battle type %u, %d players, mission %d\n", p.name.c_str(), type, b.players, ms);
+            next++;
+        }
+        mem_write16(at, (u16)(next - first));
+        mem_write16(at + 2, (u16)first);
+    }
+    mem_write32(MAP_TABLE, MAPS_TABLE);
+    s_maps_copied = true;
+}
+// BATTLE SELECT asks by its file; once a custom level is picked (extra_pick: the game's settings hold its base map)
+// the battle is set up from the base map's number, so that one means the picked level's own battles too
+u32 extra_rec(u32 file) {
+    if (!s_maps_copied || mem_read32(MAP_TABLE) != MAPS_TABLE) return extra_file(file);
+    if (pack_of(file)) return file;
+    if (const u32 k = s_pack_pick.load(std::memory_order_relaxed)) {
+        const Pack& p = s_packs[k - 1];
+        if (file == (u32)p.map.base && !p.map.battles.empty())
+            for (u32 i = 0; i < s_view.size(); i++)
+                if (s_view[i] == k - 1) return EXTRA_FILE + s_extras + i;
+    }
+    return extra_file(file);
+}
+
 // a level record's battle type, for an extra map: only Quarry's death match record counts; for a package the base
-// map's records of the types it offers (0xFF matches no type)
+// map's records of the types it offers (0xFF matches no type); a package's own battles (maps_table) all count
 u32 extra_type(u32 file, u32 type) {
-    if (const Pack* p = pack_of(file)) return !p->map.modes || (type < 5 && (p->map.modes & PACK_FILE_TYPES[type])) ? type : 0xFFu;
+    if (const Pack* p = pack_of(file))
+        return !p->map.battles.empty() || !p->map.modes || (type < 5 && (p->map.modes & PACK_FILE_TYPES[type])) ? type : 0xFFu;
     return is_extra(file) && type != EXTRA_TYPE ? 0xFFu : type;
 }
 
