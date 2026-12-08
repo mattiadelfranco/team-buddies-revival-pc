@@ -311,6 +311,7 @@ bool gpu_frame_flat();                // widescreen 2D: the frame shown has no 3
 void fps_game_frame();                // the game flipped to a new frame (FPS counter)
 extern Renderer* g_renderer;
 extern std::string g_base_dir;
+extern std::string g_log_path; // where plog writes: empty is teambuddies.log next to the game (TB_LOG: another)
 extern std::string g_ini_path; // teambuddies.ini, or TB_INI (test harness)
 
 // ------------------------------------------------------------------ icons (button prompts follow the input device)

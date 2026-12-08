@@ -132,6 +132,8 @@ int main(int argc, char** argv) {
     raise_stack_limit();
 #endif
     g_base_dir = exe_dir();
+    for (int i = 1; i < argc; i++) // the launcher's map pictures may be made while a game runs: not in its log
+        if (!strcmp(argv[i], "--map-pictures")) g_log_path = g_base_dir + "mappics.log";
     g_ini_path = getenv("TB_INI") ? std::string(getenv("TB_INI")) : g_base_dir + "teambuddies.ini";
     const std::string& ini = g_ini_path;
     settings_load(ini);
