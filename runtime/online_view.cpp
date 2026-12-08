@@ -9,8 +9,8 @@
 //   2. The port leaves out the primitives of the other players' views. Which primitives belong to a view is known
 //      from where the game put them: the primitive buffer's write position before and after the view's two build
 //      functions. This never touches emulated memory; the machines differ only in what they draw.
-//   3. The radar stays, without the other players' units and the other teams' bases (online_radar_mark): nobody
-//      sees where the others are, but everyone sees the map, their own base and their own team. With 3 or more
+//   3. The radar stays, without the other players' units (online_radar_mark): nobody sees where the others are, but
+//      everyone sees the map, every team's base and their own team. With 3 or more
 //      players it moves to a corner, is drawn as a circle and turns red while this player's base is under attack
 //      (radar_move). With 3 or more players the rest of the HUD is drawn like the 2-player one too (hud_2p). Also
 //      drawing only.
@@ -57,10 +57,9 @@ int s_timer_from, s_timer_x; // where the shared match timer sits with 2+ player
 // The radar. The marks of the other players' units are left out, found like the views: the primitive buffer's write
 // position when the game's mark function starts and when it returns (online_radar_mark), for the calls from the
 // loops over the units (2 players: one circle per view, ENG 80089240; 3 or more: one rectangle for all, ENG
-// 80089C50). The other teams' bases (the computer teams' too) are left out the same way, for the calls from the
-// loops over the bases in the same functions; those pass a copy of the base's position, so the base is found by
-// it (base_team). Everything else on it stays: this player's base, crates, Capture's neutral units, this
-// player's team.
+// 80089C50). The bases stay (the base loops' calls, which pass a copy of the base's position: base_team finds the
+// base by it, for the 3+ radar's base marks). Everything else on it stays: the bases, crates, Capture's neutral
+// units, this player's team.
 // The rectangle sits in the middle of the screen, where the views met; online it goes to the top left corner. It is
 // found by its background, then the marks drawn on it after that in the same list move with it.
 struct Box { int x0, y0, x1, y1; };
@@ -619,7 +618,8 @@ void online_radar_mark(u32 ra, u32 pos) {
     s_mark_open = false;
     if (!g_view_filter) return;
     const bool base = ra == BASE_MARK_2P || ra == BASE_MARK_2P_B || ra == BASE_MARK_3P;
-    if (!base && ((ra != UNIT_MARK_2P && ra != UNIT_MARK_3P) || !in_ram(pos - 8))) return;
+    if (base) return; // every team's base stays on the radar: where the bases are is no secret
+    if ((ra != UNIT_MARK_2P && ra != UNIT_MARK_3P) || !in_ram(pos - 8)) return;
     const u32 t = base ? base_team(pos) : rd32(pos - 8 + 792);
     if (t < TEAMS || t >= TEAMS + 8 * TEAM_SIZE || (t - TEAMS) % TEAM_SIZE) return;
     if (t == local_team()) return; // ours
