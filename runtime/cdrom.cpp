@@ -791,6 +791,10 @@ static bool tim15_rgba(const std::vector<u8>& t, std::vector<u32>& out, int& w, 
 // 160 x 128 (the USA disc's 160 x 120). Returns how many were written.
 int cd_map_pictures(const std::string& dir) {
     make_dirs(dir);
+    // the custom levels' pictures of an earlier run go: a level removed, or changed so that it has no cover or does
+    // not draw, keeps none
+    for (const std::string& f : list_files(dir, ".png"))
+        if (f.compare(0, 7, "custom_") == 0 || f.compare(0, 13, "cover_custom_") == 0) file_delete(dir + PATH_SEP + f);
     auto write = [&](const std::vector<u8>& level, const std::string& name) {
         std::vector<u16> pic;
         std::string err;

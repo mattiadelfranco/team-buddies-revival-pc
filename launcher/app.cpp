@@ -1680,6 +1680,7 @@ static void pics_tick(const std::vector<std::string>& want) {
     if (s_pics_state == 2) {
         s_pics_state = 0;
         plat::kill_timer(TIMER_PICS);
+        s_pics.clear();   // what the folder holds now (a removed level's pictures are gone)
         for (const std::wstring& f : plat::list_files(pics_dir(), L".png")) {
             std::vector<unsigned char> b;
             FILE* fp = plat::open_file(pics_dir() + f, "rb");
@@ -2125,11 +2126,17 @@ static MapRow map_row(const std::wstring& path, const std::wstring& file) {
 }
 
 static void maps_scan() {
-    s_pics_stale = true;   // a level may be new or changed: its pictures are made again
     s_maps.clear();
     s_maps_confirm = -1;
     for (const std::wstring& f : plat::list_files(maps_dir(), L".tbmap")) s_maps.push_back(map_row(maps_dir() + f, f));
     std::sort(s_maps.begin(), s_maps.end(), [](const MapRow& a, const MapRow& b) { return a.name < b.name; });
+    static std::wstring s_seen;   // a level new, gone or changed: the pictures are made again (once per change)
+    std::wstring seen;
+    for (const MapRow& m : s_maps) seen += m.file + L"/" + m.id + L"/" + m.version + L"/" + std::to_wstring(m.bytes) + L"/" + std::to_wstring(m.level) + L";";
+    if (seen != s_seen) {
+        if (!s_seen.empty() || !seen.empty()) s_pics_stale = true;
+        s_seen = seen;
+    }
 }
 
 static std::wstring kb(long long n) {
