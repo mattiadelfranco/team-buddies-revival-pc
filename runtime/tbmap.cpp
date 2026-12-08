@@ -448,6 +448,21 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
         if (rel == "manifest.json") manifest = &f.second;
         else if (rel == "level.bind") whole = &f.second;
         else if (rel == "loading.png") loading = &f.second;
+        else if (rel.compare(0, 6, "rules/") == 0) {   // rules/deathmatch.bin ...: the battle's mission script
+            const std::string t = rel.substr(6);
+            const u32 mode = t == "deathmatch.bin" ? DEATHMATCH : t == "bombball.bin" ? BOMBBALL : t == "domination.bin" ? DOMINATION
+                             : t == "capture.bin" ? CAPTURE : 0;
+            if (!mode) { err = "rules/" + t + ": the name must be deathmatch, bombball, domination or capture .bin"; return false; }
+            if (f.second.size() < 0x38 || f.second.size() > (256u << 10)) { err = "rules/" + t + " is not a mission script"; return false; }
+            out.rules.emplace_back(mode, f.second);
+        } else if (rel.compare(0, 6, "units/") == 0) {   // units/STCOMMANDO.BIN ...: unit stats, in place of the base map's
+            std::string n = rel.substr(6);
+            for (char& ch : n) if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
+            bool ok = n.size() > 6 && n.size() < 32 && n.compare(0, 2, "ST") == 0 && n.compare(n.size() - 4, 4, ".BIN") == 0;
+            for (char ch : n) ok = ok && ((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '.');
+            if (!ok || f.second.size() > (64u << 10)) { err = "units/" + n + ": not a unit stats file (ST<NAME>.BIN)"; return false; }
+            out.units.emplace_back(n, f.second);
+        }
         else if (rel.compare(0, 6, "level/") == 0 && rel.find('/', 6) == std::string::npos) parts.push_back(f);
         else if (rel.compare(0, 9, "textures/") == 0 && rel.size() == 9 + 20 && rel.compare(25, 4, ".png") == 0) {
             u64 h = 0;

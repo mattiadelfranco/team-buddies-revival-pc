@@ -110,10 +110,11 @@ static const u32 LABEL_FROM[3] = {21, 23, 29};   // the labels the letters come 
 // package is picked at sectors past the end of the disc, which cd_read_raw_sector serves from the package's level.
 // The level can be as big as the game's heap allows (16 MB of RAM, rec.h), not only as big as the base map's.
 struct Served {           // a BUDDIES.DAT entry served from a package while it is picked
-    u32 entry;
+    u32 entry;            // 0: none yet (a loading picture, cd_dat_load; a mission script, maps_table)
     std::vector<u8> data;
     u32 at = 0;           // its first sector, from the package's first
     u32 was[2] = {0, 0};  // the game's index entry (sector, size) while it points here
+    u32 mode = 0;         // a mission script: the battle type (tbmap::Mode) it is for
 };
 struct Pack {
     tbmap::Map map;
@@ -158,6 +159,7 @@ u32 extra_file(u32 file) {
 // (s_view), so the same copy.
 static const u32 MAP_TABLE = ra(0x800CDBB4u);
 static bool s_maps_copied;   // MAP_TABLE is the copy
+static u32 mission_entry(u32 mission);   // BUDDIES.DAT's entry of a battle's mission script
 static u32 record_type(u32 mode) {
     return mode == tbmap::DEATHMATCH ? 1u : mode == tbmap::CAPTURE ? 2u : mode == tbmap::DOMINATION ? 3u : mode == tbmap::BOMBBALL ? 4u : 0u;
 }
@@ -211,6 +213,21 @@ void maps_table() {
         }
         mem_write16(at, (u16)(next - first));
         mem_write16(at + 2, (u16)first);
+    }
+    // the packages' mission scripts (rules/<type>.bin): in place of their battle's mission, as their records have it
+    for (u32 i = 0; i < s_view.size(); i++) {
+        Pack& pk = s_packs[s_view[i]];
+        const u32 f = EXTRA_FILE + s_extras + i, at = c + 4 + 4 * f;
+        const u32 n = mem_read16(at), first = mem_read16(at + 2);
+        for (Served& e : pk.served) {
+            if (!e.mode) continue;
+            e.entry = 0;
+            for (u32 r = 0; r < n && r < 16; r++)
+                if (mem_read8(c + 4 * (first + r) + 1) == record_type(e.mode))
+                    e.entry = mission_entry(mem_read16(c + 4 * (first + r) + 2));
+            if (e.entry) plog("cd: %s: its rules for battle type %u in place of entry %u\n", pk.map.name.c_str(), record_type(e.mode), e.entry);
+            else plog("cd: %s: rules for a battle type it has not\n", pk.map.name.c_str());
+        }
     }
     mem_write32(MAP_TABLE, MAPS_TABLE);
     s_maps_copied = true;
@@ -459,6 +476,8 @@ static const DatLayout& dat_layout() {
     if (!strcmp(game_code(), "SCES-01923")) return sces01923;
     return strcmp(game_region(), "Europe") == 0 ? pal : usa;
 }
+// the mission scripts follow the game's 46 levels (USA 259 + mission, European 559 + mission)
+static u32 mission_entry(u32 mission) { return dat_layout().levels + 46 + mission; }
 static const u32 USA_LEVELS = 213, LEVEL_BLOCK = 48;   // level_gen's designs name the USA disc's entries
 
 // BUDDIES.DAT entry n from the disc as it is (the level files of TB_LEVEL_FILE left out), for level_gen
@@ -556,6 +575,39 @@ static bool config_entry() {
     }
     return false;
 }
+// a BIND's files by name, as they are
+static bool bind_files(const std::vector<u8>& bind, std::vector<std::pair<std::string, std::vector<u8>>>& files) {
+    files.clear();
+    if (bind.size() < 8 || memcmp(bind.data(), "BIND", 4)) return false;
+    u32 count;
+    memcpy(&count, &bind[4], 4);
+    if (count >= 512 || bind.size() < 8 + 40 * (size_t)count) return false;
+    for (u32 i = 0; i < count; i++) {
+        const char* nm = (const char*)&bind[8 + 40 * i];
+        u32 at, size;
+        memcpy(&at, &bind[8 + 40 * i + 32], 4);
+        memcpy(&size, &bind[8 + 40 * i + 36], 4);
+        if ((u64)at + size > bind.size()) return false;
+        files.emplace_back(std::string(nm, strnlen(nm, 32)), std::vector<u8>(bind.begin() + at, bind.begin() + at + size));
+    }
+    return true;
+}
+// the unit stats of map 0 (a BIND of ST*.BIN, STCOMMANDO.BIN first); map m's are the entry m after it
+static u32 s_units_entry;
+static bool units_entry() {
+    if (s_units_entry) return true;
+    const u32 n = s_dat_index.size() >= 8 ? (u32)(s_dat_index.size() / 8 - 2) : 0;
+    u8 raw[2352];
+    for (u32 e = dat_layout().levels; e < n; e++) {
+        u32 start;
+        memcpy(&start, &s_dat_index[4 + 8 * (size_t)e], 4);
+        if (read_disc_sector(s_dat + start, raw) && !memcmp(raw + 24, "BIND", 4) && !memcmp(raw + 24 + 8, "STCOMMANDO.BIN", 15)) {
+            s_units_entry = e;
+            return true;
+        }
+    }
+    return false;
+}
 static void pack_build(Pack& p) {
     p.served.clear();
     p.served.push_back({dat_layout().levels + (u32)p.map.base, p.map.level});
@@ -587,6 +639,23 @@ static void pack_build(Pack& p) {
             }
             if (ok) p.served.push_back({s_config_entry, tbmap::make_bind(files)});
         }
+    }
+    if (!p.map.units.empty() && units_entry()) {   // the base map's unit stats with the package's files in their place
+        std::vector<u8> bind;
+        std::vector<std::pair<std::string, std::vector<u8>>> files;
+        if (dat_entry(s_units_entry + (u32)p.map.base, bind) && bind_files(bind, files)) {
+            u32 used = 0;
+            for (auto& f : files)
+                for (const auto& u : p.map.units)
+                    if (f.first == u.first) { f.second = u.second; used++; }
+            if (used < p.map.units.size()) plog("cd: %s: %zu of units/ are not files of the game's unit stats\n", p.map.name.c_str(), p.map.units.size() - used);
+            p.served.push_back({s_units_entry + (u32)p.map.base, tbmap::make_bind(files)});
+        }
+    }
+    for (const auto& r : p.map.rules) {   // entry 0: the battle's mission, once BATTLE SELECT's table is in (maps_table)
+        Served e{0, r.second};
+        e.mode = r.first;
+        p.served.push_back(e);
     }
     if (!p.map.loading.empty()) p.served.push_back({0, p.map.loading});   // entry 0: given when the game asks (cd_dat_load)
     u32 at = 0;
