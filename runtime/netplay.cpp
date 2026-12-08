@@ -323,7 +323,7 @@ u64 build_id() {
 }
 u64 ram_hash() {
     u64 h = 1469598103934665603ull;
-    for (u32 i = 0; i < 0x200000; i += 8) { u64 w; memcpy(&w, g_ram + i, 8); h = (h ^ w) * 1099511628211ull; }
+    for (u32 i = 0; i < RAM_BYTES; i += 8) { u64 w; memcpy(&w, g_ram + i, 8); h = (h ^ w) * 1099511628211ull; }
     return h;
 }
 
