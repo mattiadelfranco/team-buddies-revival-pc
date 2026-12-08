@@ -320,6 +320,20 @@ bool room_link_poll(RoomView& v) {
         else if (k == "playing") r.playing = i != 0;
         else if (k == "slot") parse_list(val, r.slot);
         else if (k == "ping") parse_list(val, r.ping);
+        else if (k == "names") { // hex of each nickname, comma-separated (a nickname may hold spaces)
+            size_t a = 0;
+            for (int j = 0; j < 6 && a <= val.size(); j++) {
+                size_t b = val.find(',', a);
+                if (b == std::string::npos) b = val.size();
+                std::string n;
+                for (size_t c = a; c + 1 < b && n.size() < 15; c += 2) {
+                    const int ch = (int)strtol(val.substr(c, 2).c_str(), nullptr, 16);
+                    if (ch >= ' ' && ch <= '~') n += (char)ch;
+                }
+                r.name[j] = n;
+                a = b + 1;
+            }
+        }
     }
     v = r;
     return true;

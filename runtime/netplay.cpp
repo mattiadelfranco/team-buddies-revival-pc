@@ -96,7 +96,8 @@ const u32 MAGIC = 0x504E4254; // "TBNP"
 //     every battle, toy and option is open there too (online_menu.cpp: flow_open's words on that build)
 // 20: the battle picked in the launcher comes with START (Start.battle) and BATTLE SELECT and TEAM SELECT go by
 //     themselves (online_menu.cpp: the flow with netplay_battle)
-const u16 PROTO = 20; // 4: the frames of a load take no input (netplay_sync);
+// 21: every player's nickname: HELLO brings it to the host, LOBBY to everyone (the player list, netplay_players)
+const u16 PROTO = 21; // 4: the frames of a load take no input (netplay_sync);
                       // 5: views 3 and 4 take no time (online_view.cpp);
                       // 6: up to six players (six.cpp); 7: the teams' bases drawn for every battle (six.cpp: bases_online)
                       // 8: 5 or 6 players: more land on Chocks Wahay! (six.cpp: six_more_land)
@@ -132,7 +133,9 @@ enum : u8 { P_HELLO = 1, P_WELCOME, P_REJECT, P_CARD, P_NEED, P_READY, P_START, 
 struct NetInput { u16 buttons; u8 lx, ly, rx, ry; };
 struct NetAddr { u32 ip; u16 port; };   // network byte order
 struct Hdr { u32 magic; u8 type; };
-struct Hello { Hdr h; u16 proto; u64 build, disc; u32 t; u32 id; NetAddr lan; };
+// name: the player's nickname (settings_nickname, zero-filled; empty = none chosen)
+const int NAME_BYTES = NICKNAME_MAX + 1;
+struct Hello { Hdr h; u16 proto; u64 build, disc; u32 t; u32 id; NetAddr lan; char name[NAME_BYTES]; };
 struct Welcome { Hdr h; u16 proto; u8 widescreen; double cpi; u32 t_echo; u8 slot; u8 analog; };
 struct Reject { Hdr h; char reason[120]; };
 struct CardChunk { Hdr h; u16 index; u8 data[CHUNK]; };
@@ -143,7 +146,8 @@ struct Need { Hdr h; u8 bits[CHUNKS / 8]; };
 // for the room as it is now
 struct Ready { Hdr h; u8 delay, direct; u16 rtt_host; u16 rtt[MAX_PLAYERS]; u16 rev; };
 struct LobbyEntry { u32 id; NetAddr pub, lan; };
-struct Lobby { Hdr h; u8 you, count; LobbyEntry p[MAX_PLAYERS]; u16 rev; };   // p[0] is the host
+// p[0] is the host; name[k]: player k's nickname, as in its HELLO
+struct Lobby { Hdr h; u8 you, count; LobbyEntry p[MAX_PLAYERS]; u16 rev; char name[MAX_PLAYERS][NAME_BYTES]; };
 // relay[a]: bit b = players a and b reach each other only through the host
 // ref: the match server decides the inputs (ref_sync), the delay is not used
 // battle: the battle the host picked in the launcher (BattleSetup: on, type, map, limit, toys)
@@ -212,6 +216,10 @@ u16 s_ping_hist[MAX_PLAYERS][PING_KEPT];
 u32 s_ping_n[MAX_PLAYERS], s_ping_at = 0, s_stall_at[MAX_PLAYERS], s_ping_asked[MAX_PLAYERS];
 std::mutex s_ping_mtx;
 PingInfo s_ping_info;
+// the player list (display only): the nicknames as the waiting room had them when the session began, and the
+// players out of it (as ping_publish last saw them). Guarded by s_ping_mtx
+char s_names[MAX_PLAYERS][NAME_BYTES];
+u8 s_out_info = 0;
 // log_level 2, since the last speed line: the time this machine waited for each player's input, the longest wait,
 // and how many frames of each player's input were already here when a frame began (0 = this machine is ahead)
 u64 s_stat_wait_us[MAX_PLAYERS], s_stat_wait_max_us;
@@ -296,6 +304,21 @@ bool s_settings_applied = false; // s_saved_* hold this machine's own settings
 bool s_foreign_cards = false;   // the cards in use are not this machine's own (they are never written back)
 
 template <class F> void publish(F f) { std::lock_guard<std::mutex> lk(s_lobby_mtx); f(s_lobby); }
+
+// a nickname from a packet (anything a player sends is cleaned again here) or the settings, zero-filled
+void name_put(char (&to)[NAME_BYTES], const char* from, size_t most) {
+    const std::string n = settings_nickname(std::string(from, strnlen(from, most)));
+    memset(to, 0, sizeof to);
+    memcpy(to, n.data(), (std::min)(n.size(), sizeof to - 1)); // (std::min): windows.h defines a min macro
+}
+void name_put(char (&to)[NAME_BYTES], const std::string& from) { name_put(to, from.c_str(), from.size()); }
+// the player list's nicknames: players 0..count-1 (the rest cleared; names = nullptr: all cleared)
+void names_publish(const char (*names)[NAME_BYTES], int count) {
+    std::lock_guard<std::mutex> lock(s_ping_mtx);
+    memset(s_names, 0, sizeof s_names);
+    for (int k = 0; names && k < count && k < MAX_PLAYERS; k++) memcpy(s_names[k], names[k], NAME_BYTES);
+    publish([&](LobbyInfo& L) { for (int k = 0; k < MAX_PLAYERS; k++) L.name[k] = s_names[k]; });
+}
 
 // microseconds from a fixed moment (the link line's gaps)
 u64 now_us() { return (u64)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -997,6 +1020,7 @@ struct Client {
     bool ready;
     Ready r;
     u32 last_rx;
+    char name[NAME_BYTES]; // its nickname, from its HELLO
 };
 
 void welcome(const sockaddr_in& to, u32 t_echo, int slot) {
@@ -1052,6 +1076,9 @@ bool host_session(int port, int forced_delay, u64 disc) {
         for (int k = 1; k < MAX_PLAYERS; k++) if (cl[k].used) for (int i = 0; i < 3; i++) send_to(bye, cl[k].addr);
     };
     s_start_req = false;
+    names_publish(nullptr, 0);
+    char my_name[NAME_BYTES];
+    name_put(my_name, g_settings.nickname);
     for (;;) {
         const u32 now = now_ms();
         int count = 1, ready = 1;
@@ -1118,7 +1145,12 @@ bool host_session(int port, int forced_delay, u64 disc) {
                 // that answers first; the address its HELLOs come from last is the one it uses
                 if (!k && s_mm.on)
                     for (int j = 1; j < MAX_PLAYERS && !k; j++) if (cl[j].used && cl[j].id == hi.id) { k = j; cl[k].addr = from; }
-                if (k && cl[k].id == hi.id) { welcome(from, hi.t, k); cl[k].last_rx = now; continue; } // our WELCOME was lost / ping
+                if (k && cl[k].id == hi.id) { // our WELCOME was lost / ping
+                    welcome(from, hi.t, k);
+                    cl[k].last_rx = now;
+                    name_put(cl[k].name, hi.name, sizeof hi.name);
+                    continue;
+                }
                 const char* why = hi.proto != PROTO ? "different online protocol version (update both copies)"
                                 : hi.build != build_id() ? "different game build (update both copies)"
                                 : hi.disc != disc ? "different disc image"
@@ -1135,6 +1167,7 @@ bool host_session(int port, int forced_delay, u64 disc) {
                 cl[k].addr = from;
                 cl[k].lan = hi.lan;
                 cl[k].last_rx = now;
+                name_put(cl[k].name, hi.name, sizeof hi.name);
                 welcome(from, hi.t, k);
                 plog("netplay: player %d joined from %s\n", k + 1, addr_str(from).c_str());
                 rev++; last_lobby = 0;
@@ -1188,8 +1221,15 @@ bool host_session(int port, int forced_delay, u64 disc) {
             lb.count = (u8)count;
             lb.rev = rev;
             lb.p[0].id = host_id;
-            for (int k = 1; k < count; k++) { lb.p[k].id = cl[k].id; lb.p[k].pub = to_net(cl[k].addr); lb.p[k].lan = cl[k].lan; }
+            memcpy(lb.name[0], my_name, NAME_BYTES);
+            for (int k = 1; k < count; k++) {
+                lb.p[k].id = cl[k].id;
+                lb.p[k].pub = to_net(cl[k].addr);
+                lb.p[k].lan = cl[k].lan;
+                memcpy(lb.name[k], cl[k].name, NAME_BYTES);
+            }
             for (int k = 1; k < count; k++) { lb.you = (u8)k; send_to(lb, cl[k].addr); }
+            names_publish(lb.name, count);
         }
         // Start (the waiting room, F9, or TB_NET_START): then a few seconds for the clients to reach each other
         const bool pressed = s_start_req.exchange(false) || (auto_start && count >= auto_start);
@@ -1347,6 +1387,9 @@ bool join_session(const std::string& target, int forced_delay, u64 disc) {
     inet_pton(AF_INET, local_ip().c_str(), &my_lan.ip);
     const u32 my_id = (u32)std::random_device{}() | 1;
     Remote rm[MAX_PLAYERS] = {};
+    names_publish(nullptr, 0);
+    char my_name[NAME_BYTES];
+    name_put(my_name, g_settings.nickname);
     int me = 0, count = 0;  // my player index and the lobby's size (0 = no lobby yet)
     u16 lobby_rev = 0;      // the room's revision that LOBBY came with (0: none yet)
     u8 buf[2048];
@@ -1413,6 +1456,7 @@ bool join_session(const std::string& target, int forced_delay, u64 disc) {
             hi.t = now;
             hi.id = my_id;
             hi.lan = my_lan;
+            memcpy(hi.name, my_name, NAME_BYTES);
             sockaddr_in to[5];
             const int n = have_host ? (to[0] = host, 1) : candidates(to);
             for (int i = 0; i < n; i++) send_to(hi, to[i]);
@@ -1533,6 +1577,8 @@ bool join_session(const std::string& target, int forced_delay, u64 disc) {
                 if (lb.you != me) plog("netplay: you are player %d now\n", lb.you + 1);
                 me = lb.you;
                 count = lb.count;
+                for (int k = 0; k < count; k++) name_put(lb.name[k], lb.name[k], sizeof lb.name[k]);
+                names_publish(lb.name, count);
                 for (int j = 1; j < MAX_PLAYERS; j++) {
                     if (j >= count || lb.p[j].id != rm[j].id) { rm[j] = {}; rm[j].rtt = NO_RTT; }
                     if (j >= count || j == me) continue;
@@ -1744,6 +1790,12 @@ std::string who(u8 m) {
 const sockaddr_in& ping_route(int j) { return relayed(s_slot, j) ? s_to[0] : s_to[j]; }
 
 void ping_publish(u32 now) { // the chip's copy: the middle one of the last round trips of each player
+    {
+        u8 out = 0;
+        for (int j = 0; j < s_players; j++) if (dropped(j) || gone(j)) out |= (u8)(1 << j);
+        std::lock_guard<std::mutex> lock(s_ping_mtx);
+        s_out_info = out;
+    }
     PingInfo info;
     info.players = s_players;
     info.me = s_slot;
@@ -2382,6 +2434,28 @@ PingInfo netplay_pings() {
     std::lock_guard<std::mutex> lock(s_ping_mtx);
     return s_ping_info;
 }
+NetPlayers netplay_players() {
+    NetPlayers r;
+    if (!s_active) return r;
+    std::lock_guard<std::mutex> lock(s_ping_mtx);
+    const PingInfo& pi = s_ping_info;
+    r.count = std::clamp(s_players, 0, MAX_PLAYERS);
+    r.me = s_slot;
+    r.referee = pi.me < 0;
+    for (int k = 0; k < r.count; k++) {
+        NetPlayer& p = r.p[k];
+        p.named = s_names[k][0] != 0;
+        if (p.named) memcpy(p.name, s_names[k], NAME_BYTES);
+        else snprintf(p.name, sizeof p.name, "Player %d", k + 1);
+        p.me = k == s_slot;
+        p.host = k == 0;
+        p.out = (s_out_info >> k) & 1;
+        p.ms = pi.ms[k];
+        p.via = pi.via[k];
+        p.stall = pi.stall[k];
+    }
+    return r;
+}
 u32 netplay_frame() { return s_active ? s_frame : 0; }
 bool netplay_warping() { return s_active && s_warp; }
 bool netplay_rushing() { return s_active && !s_warp && s_ref.on && s_ref.rush; }
@@ -2596,7 +2670,14 @@ static void activate() {
     memset(s_stall_at, 0, sizeof s_stall_at);
     s_ping_at = 0;
     s_lagged.clear();
-    { std::lock_guard<std::mutex> lock(s_ping_mtx); s_ping_info = PingInfo{}; }
+    {
+        std::lock_guard<std::mutex> lock(s_ping_mtx);
+        std::string who;
+        for (int k = 0; k < s_players && k < MAX_PLAYERS; k++)
+            who += (k ? ", " : "") + std::to_string(k + 1) + " " + (s_names[k][0] ? s_names[k] : "-");
+        plog("netplay: players %s\n", who.c_str());
+    }
+    { std::lock_guard<std::mutex> lock(s_ping_mtx); s_ping_info = PingInfo{}; s_out_info = 0; }
     s_frame = 0;
     memset(s_in_frame, 0xFF, sizeof s_in_frame);
     memset(s_my_hash_frame, 0, sizeof s_my_hash_frame);
@@ -3277,6 +3358,14 @@ void log_link(u64 window_us) {
 
 void netplay_log_stats() {
     if (!s_active || !s_stat_frames) return;
+    { // the player list as netplay_players gives it
+        const NetPlayers np = netplay_players();
+        std::string line = "    players:";
+        for (int k = 0; k < np.count; k++)
+            line += " " + std::to_string(k + 1) + "=" + np.p[k].name + (np.p[k].me ? "(me)" : "") + (np.p[k].out ? "(out)" : "") +
+                    "/" + (np.p[k].ms < 0 ? std::string("-") : std::to_string(np.p[k].ms) + "ms");
+        plog("%s\n", line.c_str());
+    }
     if (!s_warp) { // the warp's frames are unpaced: not counted
         std::string line = "    net:";
         char b[96];

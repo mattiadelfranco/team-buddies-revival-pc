@@ -7,9 +7,18 @@
 - Online: the host picks the battle (type, map, limit, toys) in the launcher's waiting room; the game opens straight in it.
 - One launcher for the USA and the European disc: it starts the game of the disc you pick.
 - European disc (SCES-02986): pick the language in the launcher (Settings, Game); the game starts in it, no language screen.
+- Online nicknames: type yours on the launcher's Online page; every player of a room sees everyone's name and ping
+  (the waiting room shows them now; the in-game player list will use them).
 
 ### Changed
 - The game opens straight at the main menu: no logos or intro movies.
+- A new install opens in 16:9: widescreen on, a 1600 × 900 window (smaller if the screen is), and the internal
+  resolution that fills it, so the HUD sits sharp in the screen's corners. Settings you already have stay as they are.
+- The battle HUD is smaller (HUD size in the launcher's Display tab, 75% by default), each piece in its corner.
+- Modern HUD: health and ammo stacked in the bottom-left corner and the timer at the top, redrawn as crisp pixel art
+  with the Volter font (`hud_style = original` brings back the game's own).
+- The game's letters are drawn in the Volter pixel font, in menus and briefings too (`font = game` brings back its own).
+- Online, in battle: a player list in the bottom-right corner, everyone's nickname and ping (it replaces the ping chip).
 
 ## 0.11.0 - 2026-12-08
 

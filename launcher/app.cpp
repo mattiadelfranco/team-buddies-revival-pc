@@ -563,12 +563,12 @@ enum Ids { // widget ids (segmented buttons use id*32+segment, keep these below 
     ID_NAV = 10, ID_TABS = 20, ID_RESET = 30, ID_CHOOSE, ID_PLAY, ID_PLAY_BIG, ID_DISC_ROW,
     ID_RENDERER = 40, ID_SCALE, ID_TRUECOLOR, ID_TEXFILTER, ID_VSYNC, ID_FRAMERATE, ID_AA, ID_HDTEXT, ID_RECOMMEND,
     ID_AICLEAR = 49,
-    ID_DISPLAY = 50, ID_WINSIZE, ID_ASPECT, ID_SCALING, ID_WIDESCREEN, ID_SHOWFPS, ID_FSRES,
+    ID_DISPLAY = 50, ID_WINSIZE, ID_ASPECT, ID_SCALING, ID_WIDESCREEN, ID_SHOWFPS, ID_FSRES, ID_HUDSCALE,
     ID_SKIPINTRO = 60, ID_CPU, ID_VOLUME, ID_MULTITAP, ID_DISCORD, ID_SMOOTH, ID_LANGUAGE,
     ID_ICONS = 70, ID_VIBRATION, ID_ANALOG,
     ID_UPDATE = 80, ID_UPDATE_AUTO, ID_UPDATE_PAGE, ID_UPDATE_BAR,
     ID_BIND_DEV = 90, ID_BIND = 100, // ID_BIND + action * 8 + 0/1: key slots, 2/3: their clear buttons, 4: controller
-    ID_ONLINE = 800, ID_ONL_QUICK, ID_ONL_PUBLIC, ID_ONL_PRIVATE, ID_ONL_JOIN, ID_ONL_CODE,
+    ID_ONLINE = 800, ID_ONL_QUICK, ID_ONL_PUBLIC, ID_ONL_PRIVATE, ID_ONL_JOIN, ID_ONL_CODE, ID_ONL_NAME,
     ID_ONL_ROOM = 810, // + 0..11: the listed rooms' Join buttons
     ID_ONL_START = 830, ID_ONL_LEAVE, ID_ONL_EMOTE, // ID_ONL_EMOTE + 0..3: quick chat
     ID_BT_TYPE = 840, ID_BT_MAP, ID_BT_LIMIT, ID_BT_TOYS, // the host's battle
@@ -938,7 +938,7 @@ static void reset_tab() {
     Settings& s = g_settings;
     switch (s_tab) {
     case 0: s.renderer = d.renderer; s.scale = d.scale; s.anti_aliasing = d.anti_aliasing; s.frame_rate = d.frame_rate; s.true_color = d.true_color; s.texture_filter = d.texture_filter; s.hd_text = d.hd_text; break;
-    case 1: s.display = d.display; s.window_w = d.window_w; s.window_h = d.window_h; s.fullscreen_w = d.fullscreen_w; s.fullscreen_h = d.fullscreen_h; s.aspect = d.aspect; s.bilinear = d.bilinear; s.widescreen = d.widescreen; s.vsync = d.vsync; s.show_fps = d.show_fps; break;
+    case 1: s.display = d.display; s.window_w = d.window_w; s.window_h = d.window_h; s.fullscreen_w = d.fullscreen_w; s.fullscreen_h = d.fullscreen_h; s.aspect = d.aspect; s.bilinear = d.bilinear; s.widescreen = d.widescreen; s.vsync = d.vsync; s.show_fps = d.show_fps; s.hud_scale = d.hud_scale; break;
     case 2: // CPU speed and smooth sound are set in the ini only, so Reset leaves them
         s.skip_intro = d.skip_intro; s.language = d.language; s.volume = d.volume;
         s.check_updates = d.check_updates; s.discord = d.discord; break;
@@ -1182,7 +1182,7 @@ static void page_settings() {
     fill({ix + 8, ty + 45, iw - 16, 3}, col::primary, 1.5f);
 
     bool hw = s.renderer == 1;
-    s_rows = s_tab == 0 ? 8 : s_tab == 1 ? 7 : 6; // Graphics has 8 rows, Display 7
+    s_rows = s_tab == 0 || s_tab == 1 ? 8 : 6; // Graphics and Display have 8 rows
     switch (s_tab) {
     case 0: {
         std::vector<std::wstring> ren = {L"Hardware", L"Software"};
@@ -1330,7 +1330,7 @@ static void page_settings() {
         }
         if (toggle(ID_WIDESCREEN,
                    row(4, L"Widescreen",
-                       L"A wider 3D view (F4). The HUD stretches and things can pop in at the edges.", 52),
+                       L"A wider 3D view (F4). The HUD stays in the corners; things can pop in at the edges.", 52),
                    s.widescreen))
             save();
 #ifdef __APPLE__ // always on (settings_vsync): shown switched on and locked, the ini value stays as it is
@@ -1345,6 +1345,18 @@ static void page_settings() {
                        L"Frames per second in the top left, next to the game's own rate (Shift+F10)", 52),
                    s.show_fps))
             save();
+        {
+            static const int hud_pct[] = {60, 75, 90, 100};
+            std::vector<std::wstring> hs = {L"60%", L"75%", L"90%", L"100%"};
+            int hv = 1;
+            for (int i = 0; i < 4; i++) if (hud_pct[i] == s.hud_scale) hv = i;
+            if (s.hud_scale != hud_pct[hv]) { hs.push_back(std::to_wstring(s.hud_scale) + L"%"); hv = 4; }
+            if (segmented(ID_HUDSCALE, row(7, L"HUD size", L"Health, ammo and the map, each in its corner",
+                                         segmented_width(hs)), hs, hv) && hv < 4) {
+                s.hud_scale = hud_pct[hv];
+                save();
+            }
+        }
         break;
     }
     case 2: {
@@ -1459,6 +1471,9 @@ static float notes_list(const std::vector<NoteLine>& notes, Rc view, float& scro
 struct OnlineIds { int state = 0; std::wstring key; uint64_t build = 0, disc = 0; } static s_ids; // 0 none, 1 asking, 2 known, 3 failed
 static std::mutex s_ids_mutex;
 static std::string s_code;      // the room code being typed
+static std::string s_name;      // the nickname being typed (its cleaned copy is g_settings.nickname)
+static bool s_name_on = false;  // keys go to the nickname, not the room code
+static bool s_name_read = false; // s_name holds the settings' nickname
 static bool s_list_on;          // the room list runs (online_list_start)
 
 static void online_changed() { plat::post(MSG_ONLINE, 0); }
@@ -1674,7 +1689,8 @@ static void page_room() {
         const int st = v.slot[k];
         fill(s, st ? col::surface_high : col::surface_low, 12);
         if (st) fill({s.x, s.y, 6, s.h}, kTeam[k], 3);
-        text(L"P" + std::to_wstring(k + 1) + (k == v.me && st ? L"  (you)" : L""), {s.x + 16, s.y + 12, s.w - 24, 20}, F_LABEL,
+        const std::wstring who = st && !v.name[k].empty() ? plat::from_utf8(v.name[k]) : L"P" + std::to_wstring(k + 1);
+        text(who + (k == v.me && st ? L"  (you)" : L""), {s.x + 16, s.y + 12, s.w - 24, 20}, F_LABEL,
              st ? col::on_surface : col::on_surface_variant);
         static const wchar_t* const kState[] = {L"Empty", L"Joining...", L"In", L"Ready"};
         text(k == 0 && st ? L"Host" : kState[std::clamp(st, 0, 3)], {s.x + 16, s.y + 38, s.w - 24, 20}, F_BODY_SMALL,
@@ -1710,6 +1726,14 @@ static void page_room() {
 
 void app_char(wchar_t c) {
     if (s_page != 3 || s_game) return;
+    if (s_name_on) { // the nickname: printable ASCII, saved as it is typed
+        if (c == L'\b') { if (!s_name.empty()) s_name.pop_back(); }
+        else if (c >= L' ' && c <= L'~' && (int)s_name.size() < NICKNAME_MAX && !(c == L' ' && s_name.empty())) s_name += (char)c;
+        g_settings.nickname = settings_nickname(s_name);
+        save();
+        plat::redraw();
+        return;
+    }
     if (c == L'\b') { if (!s_code.empty()) s_code.pop_back(); }
     else {
         const char u = (char)towupper(c);
@@ -1753,15 +1777,25 @@ static void page_online() {
     const float ky = mc.y + 94, lw = text_width(L"Got a code? Type it:", F_BODY) + 16;
     text(L"Got a code? Type it:", {mc.x + 20, ky, lw, 40}, F_BODY, col::on_surface_variant);
     const float kx = mc.x + 20 + lw;
+    if (clicked(ID_ONL_CODE, {kx, ky, 5 * 36, 40})) s_name_on = false;
     for (int i = 0; i < 5; i++) {
         Rc b = {kx + i * 36, ky, 32, 40};
         const bool cur = (int)s_code.size() == i;
         fill(b, col::surface_highest, 8);
-        if (cur && ready) stroke(b, col::primary, 8, 2);
+        if (cur && ready && !s_name_on) stroke(b, col::primary, 8, 2);
         if (i < (int)s_code.size()) text(std::wstring(1, (wchar_t)s_code[i]), b, F_TITLE, col::on_surface, A_CENTER);
     }
     if (button_filled(ID_ONL_JOIN, {kx + 5 * 36 + 10, ky, 96, 40}, L"Join", 0, ready && server && s_code.size() == 5))
         online_go({"--code", s_code});
+    // the nickname the other players see (the game's player list, the waiting room): click, then type
+    if (!s_name_read) { s_name = g_settings.nickname; s_name_read = true; }
+    const Rc nb = {mc.r() - 20 - 200, ky, 200, 40};
+    if (clicked(ID_ONL_NAME, nb)) s_name_on = true;
+    fill(nb, col::surface_highest, 8);
+    if (s_name_on && !s_game) stroke(nb, col::primary, 8, 2);
+    const bool typed = !s_name.empty() || s_name_on;
+    text(typed ? plat::from_utf8(s_name) + (s_name_on ? L"|" : L"") : L"Your name", {nb.x + 14, nb.y, nb.w - 28, nb.h},
+         F_BODY, typed ? col::on_surface : col::on_surface_variant);
 
     // the server's listed rooms
     Rc lc = {cx, 292, cw, H - kFooterH - 292 - 16};

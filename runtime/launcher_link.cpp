@@ -5,7 +5,8 @@
 // 127.0.0.1:PORT, the launcher's socket; the launcher answers with commands: "start" (the host's START), "leave"
 // (the waiting room or the session), "emote N". Only datagrams from 127.0.0.1:PORT are read.
 // State line: "TBROOM 1 stage=N host=0|1 quick=0|1 code=ABCDE count=N me=N slots=N percent=N start=0|1
-// playing=0|1 slot=a,b,c,d,e,f ping=a,b,c,d,e,f error=text" (error last: the rest of the line).
+// playing=0|1 slot=a,b,c,d,e,f ping=a,b,c,d,e,f names=a,b,c,d,e,f error=text" (error last: the rest of the line;
+// names: each player's nickname in hex, empty when it chose none).
 // The battles, once the menus have them (every 2 s): "TBMAPS 1 map:type/most,type/most;map:..." (BATTLE SELECT's maps:
 // each record's battle type as the records hold it and the most players) and "TBTEXT 1 limits=a|b|.. toys=a|b|.."
 // (the rows' words in the game's text, its language). The host's launcher answers with "battle TYPE MAP LIMIT TOYS"
@@ -111,6 +112,15 @@ std::string state_line() {
     for (int k = 0; k < 6; k++) s += std::to_string(L.slot[k]) + (k < 5 ? "," : "");
     s += " ping=";
     for (int k = 0; k < 6; k++) s += std::to_string(L.ping[k]) + (k < 5 ? "," : "");
+    s += " names=";
+    for (int k = 0; k < 6; k++) {
+        for (unsigned char ch : L.name[k]) {
+            char hx[3];
+            snprintf(hx, sizeof hx, "%02x", ch);
+            s += hx;
+        }
+        if (k < 5) s += ",";
+    }
     std::string err = L.error.empty() ? L.note : L.error;
     for (char& ch : err) if (ch == '\n' || ch == '\r') ch = ' ';
     s += " error=" + err;

@@ -157,6 +157,7 @@ struct GpuDrawState {
     u8 icon_u = 0, icon_v = 0, icon_w = 0, icon_h = 0; // texel rectangle the glyph replaces
     s16 glyph = -1;        // >= 0: a letter of the game's fonts, drawn from its HD reconstruction (hd_text.cpp)
     float w2k = 1.f, w2c = 0.f; // widescreen 2D (gpu.cpp): a HUD primitive's x drawn at w2c + (x - w2c) * w2k
+    float w2ky = 1.f, w2cy = 0.f; // and its y at w2cy + (y - w2cy) * w2ky (hud_scale: smaller, towards its corner)
 };
 enum PrimFlags { PF_TEXTURED = 1, PF_SEMI = 2, PF_RAW = 4, PF_GOURAUD = 8 };
 struct VertexF {             // sub-pixel position, for in-between frames
@@ -308,6 +309,25 @@ void platform_restart_shown();        // ...up to HOME or its ONLINE screen (onl
 bool platform_restart_hidden();       // this frame is on that way (gpu.cpp: the window keeps its last picture)
 u64 gpu_flips();                      // frames the game has shown so far (its display start moved)
 bool gpu_frame_flat();                // widescreen 2D: the frame shown has no 3D (shown at 4:3)
+// hud_style = modern (hud_modern.cpp): a 2D primitive of a HUD group, as gpu.cpp's widescreen 2D pass holds it
+struct HudPrim {
+    GpuDrawState ds;
+    int flags;
+    bool rect;              // a sprite (else a polygon)
+    int x0, y0, x1, y1;     // screen bounds, VRAM pixels, inclusive
+    int u0, v0, tw, th;     // the texels it covers
+};
+bool hud_modern_on();
+// a HUD group of the frame (drawing area x, y, w, h; the display's width): true = it is the health, the ammo or the
+// timer, now drawn by hud_modern.cpp (the caller leaves its primitives out); with hud_style = original it only notes
+// that the battle HUD is there (hud_battle)
+bool hud_modern_take(const HudPrim* p, int n, int area_x, int area_y, int area_w, int area_h, int display_w);
+// the margin the modern HUD keeps from the picture's edges, in VRAM pixels of a drawing area w x h (false: none yet);
+// gpu.cpp moves the game's other HUD pieces (the radar, the buddies' pods) to it
+bool hud_modern_margin(int area_w, int area_h, float& mx, float& my);
+// the last frame shown had the battle HUD (health or ammo): hud_scale and the margins apply only then, not to menus
+bool hud_battle();
+void hud_modern_frame();              // a frame was shown: what its HUD groups said becomes what is drawn
 void fps_game_frame();                // the game flipped to a new frame (FPS counter)
 extern Renderer* g_renderer;
 extern std::string g_base_dir;
@@ -329,6 +349,11 @@ int icon_slot(InputDevice dev, IconId id);    // atlas slot, -1 = keep the game'
 u16 icon_sample_555(int slot, int u, int v, int w, int h);
 void icons_apply(GpuDrawState& ds, int u0, int v0, int w, int h); // sets ds.icon when the texels are a prompt
 // ------------------------------------------------------------------ HD text (hd_text.cpp)
+// Volter-Bold (hd_text.cpp, volter_font.inc): a glyph's rows of bits (bit 0 the leftmost pixel); row VOLTER_TOP is the
+// baseline row (capitals and digits are 7 rows tall, up to it), the two rows after it hang below
+const int VOLTER_TOP = 8, VOLTER_ROWS = VOLTER_TOP + 3;
+struct VolterGlyph { u8 code, w; u16 rows[VOLTER_ROWS]; };
+const VolterGlyph* volter_glyph(u8 code); // nullptr: the font has no such letter
 const int HD_TEXT_K = 12;   // reconstruction pixels per texel
 const int HD_TEXT_PAD = 1;  // texels of border around a letter's reconstruction
 const int HD_TEXT_MAX_W = 32, HD_TEXT_MAX_H = 24; // largest letter sprite, texels
@@ -336,6 +361,13 @@ struct HdGlyph {
     u8 w, h;                // texels
     u8 lo, hi;              // palette entries of the dark rim (coverage 0) and of the letter (coverage 1)
     u8 style;               // 0 anti-aliased letter (an even rim is drawn), 1 / 2 drawn outline 1 / 2 texels wide (kept)
+    u8 code = 0;            // the character (glyph_hashes.inc), 0: not known
+    u8 font = 0;            // the game's font, 0-6: A B C D E H I
+    // font = volter: the letter is drawn as its Volter-Bold glyph (hd_text_volter) in a sprite of its own, vw x vh
+    // texels (0: the game's letter), whose font pixels are vp half texels tall and vp * vsq wide (vsq 2 in 640-wide modes,
+    // where a texel is half as wide as tall); its baseline row ends 10 font pixels below the sprite's top
+    u8 vw = 0, vh = 0, vp = 0, vsq = 0;
+    u8 vadv = 0;            // Volter's advance, font pixels (spacing included)
     u8 fill, f0, f1;        // fill = 1: a gradient letter (font E) whose inside is drawn from palette entries f0..f1
     std::vector<u8> idx;    // w*h palette indices
     u16 pal[16];
@@ -345,6 +377,10 @@ void hd_text_vram_changed();
 const HdGlyph* hd_text_glyph(int id);
 // input of the GPU reconstruction: fw x fh pairs (opacity, coverage 0 rim .. 255 letter), rows pitch pairs apart
 void hd_text_source(const HdGlyph& g, u8* rgba, int pitch, int& fw, int& fh);
+// font = volter: the letter's atlas cell (cw x ch pixels, as ps_glyph writes it) in Volter-Bold; false = no such letter
+bool hd_text_volter(const HdGlyph& g, u32* rgba, int cw, int ch);
+// font = volter: the width of a space in a line of font f's letters, font pixels
+const int VOLTER_SPACE = 4;
 bool gamepad_init();
 void gamepad_shutdown();
 int gamepad_poll(int first_player); // returns the InputDevice family used this frame, or -1
@@ -373,6 +409,24 @@ struct PingInfo {
     bool stall[6] = {}, there[6] = {};
 };
 PingInfo netplay_pings();
+// the player list (display only): every player of the session in player order, with the nickname it chose
+// (teambuddies.ini nickname; "Player N" when it chose none: named false) and this machine's round trip to it as the
+// ping chip has it (ms -1: not known, and always for this machine's own player without a referee; with the match
+// server as input referee: each player's round trip to the server, this machine's own too). host: player 1, who
+// made the room; out: it left or lost its connection (renewed with the pings, about once a second). count 0: no
+// session. Any thread.
+struct NetPlayer {
+    char name[16] = {};
+    bool named = false, me = false, host = false, out = false, stall = false;
+    int ms = -1;
+    u8 via = 0; // as PingInfo's
+};
+struct NetPlayers {
+    int count = 0, me = 0;
+    bool referee = false;
+    NetPlayer p[6];
+};
+NetPlayers netplay_players();
 bool netplay_rushing();       // a frame run to catch up with the input referee: unpaced
 double netplay_ref_hz();      // the input referee's clock in Hz (its tick), 0 without one: online pacing
 bool netplay_warping();       // a session's first frames: run unseen, unpaced and silent up to BATTLE SELECT
@@ -390,6 +444,7 @@ struct LobbyInfo {
     int slots = 4;                      // how many players the room takes
     int ping[6] = {-1, -1, -1, -1, -1, -1}; // ms, -1 unknown
     int slot[6] = {};                   // LobbySlot
+    std::string name[6];                // nicknames ("" = none chosen, or not known yet)
     bool can_start = false;             // the host may press START
 };
 LobbyInfo netplay_lobby();     // a copy, any time
