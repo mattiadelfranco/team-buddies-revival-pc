@@ -29,6 +29,7 @@ static u32 msf_to_lba(int m, int s, int f) { return (u32)((m * 60 + s) * 75 + f)
 
 static void cd_extra_level();
 static void cd_packs();
+static void cd_dat_levels();
 
 bool cd_open(const std::string& cue_path) {
     std::string path = cue_path;
@@ -69,6 +70,7 @@ bool cd_open(const std::string& cue_path) {
     plog("cd: %zu tracks, %u sectors\n", s_tracks.size(), s_disc_sectors);
     if (!s_files.empty()) cd_extra_level();
     if (!s_files.empty()) cd_packs();
+    if (!s_files.empty()) cd_dat_levels();
     return !s_files.empty();
 }
 
@@ -425,6 +427,10 @@ static void cd_packs() {
     const std::string dir = env && *env ? std::string(env) : g_base_dir + "maps";
     std::vector<std::string> files = tbmap::list(dir);
     if (files.empty()) return;
+    if (!strcmp(game_code(), "SCES-01923")) {   // its address of the game's DAT index is not known yet (region_sces01923.inc)
+        plog("cd: custom levels are not supported on this disc yet: %zu left out\n", files.size());
+        return;
+    }
     if (!s_dat && !dat_index("custom levels", s_dat, s_dat_index, &s_dat_size)) return;
     u8 raw[2352];
     if (!read_disc_sector(s_dat, raw)) return;
@@ -464,6 +470,20 @@ static void cd_packs() {
     if (s_packs.empty()) return;
     s_extra_hash = all;
     g_extra = true;
+}
+
+// BUDDIES.DAT's index and the level entries (a block of 48, dat_layout), hashed at start: a disc image whose levels
+// were edited (the level editor's ISO) has another fingerprint, so it never plays online with the original
+static u64 s_dat_hash;
+u64 cd_dat_hash() { return s_dat_hash; }
+static void cd_dat_levels() {
+    if (!s_dat && !dat_index("the disc's levels", s_dat, s_dat_index, &s_dat_size)) return;
+    u64 h = tbmap::fnv(s_dat_index.data(), s_dat_index.size());
+    std::vector<u8> e;
+    for (u32 n = 0; n < LEVEL_BLOCK; n++)
+        if (dat_entry(dat_layout().levels + n, e)) h = tbmap::fnv(e.data(), e.size(), h);
+    s_dat_hash = h;
+    plog("cd: the disc's levels: fnv %016llx\n", (unsigned long long)h);
 }
 
 // Four Fords' loading screen. The game shows Quarry's loading picture (BUDDIES.DAT entry 367, uploaded whole to
@@ -685,7 +705,11 @@ static u8 stat() {
     return s;
 }
 
-static u64 sector_period() { return (s_mode & 0x80) ? CPU_HZ / 150 : CPU_HZ / 75; }
+// a custom level's sectors (past the disc) come 4 times as fast: a level of several MB loads in a few seconds
+static u64 sector_period() {
+    const u64 p = (s_mode & 0x80) ? CPU_HZ / 150 : CPU_HZ / 75;
+    return s_pack_pick.load(std::memory_order_relaxed) && s_pos >= s_pack_lba ? p / 4 : p;
+}
 
 // ---------------------------------------------------------------- sector reading
 static void ev_read(int);
