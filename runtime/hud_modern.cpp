@@ -307,7 +307,8 @@ bool hud_modern_margin(int area_w, int area_h, float& mx, float& my) {
 }
 
 // ---------------------------------------------------------------- online: the player list
-// Bottom right, in the battle, drawn like the rest of the HUD (no panel: pixel art with the game's thick outline): a row
+// Bottom right, in the battle, drawn like the rest of the HUD (pixel art with the game's thick outline, on a backdrop
+// that darkens the picture like the radar's): a row
 // a player, from the top in player order: a pod in its team's colour, its nickname (this machine's own in yellow),
 // a heart with the health of the buddy it steers, a pod with how many of its team's buddies are in the battle, and its
 // ping (green, yellow, red as it grows; orange while this machine waits for its input; "OUT" once it left). Names and
@@ -491,28 +492,35 @@ static bool build_panel(const std::vector<Row>& rows, int k) {
     const int x_name = icon + gap, x_heart = x_name + name_w * k + col, x_hp = x_heart + icon + k,
               x_bud = x_hp + (hp_w + 2) * k + col, x_budn = x_bud + icon + k, x_ping = x_budn + (bud_w + 2) * k + col;
     const bool stats = hp_w > 0;
-    s_panel.w = (stats ? x_ping : x_name + name_w * k + col) + (ping_w + 4) * k;
-    s_panel.h = (int)rows.size() * row + 2 * k;
+    // a backdrop like the radar's: the picture darkened, corners rounded; the rows sit pad in from its edges
+    const int pad = 5 * k, radius = 6 * k;
+    s_panel.w = (stats ? x_ping : x_name + name_w * k + col) + (ping_w + 4) * k + 2 * pad;
+    s_panel.h = (int)rows.size() * row + 2 * k + 2 * pad - 2 * k;
     s_panel.px.assign((size_t)s_panel.w * s_panel.h, 0);
+    for (int y = 0; y < s_panel.h; y++)
+        for (int x = 0; x < s_panel.w; x++) {
+            const int dx = std::max({0, radius - x, x - (s_panel.w - 1 - radius)}), dy = std::max({0, radius - y, y - (s_panel.h - 1 - radius)});
+            if (dx * dx + dy * dy <= radius * radius) s_panel.px[(size_t)y * s_panel.w + x] = premul(0, 0, 0, 80);
+        }
     u32 px[256];
     for (size_t i = 0; i < rows.size(); i++) {
         const Row& r = rows[i];
-        const int y = (int)i * row, ty = y + icon / 2 - (2 + 7) * k + k / 2; // text: the capitals centred on the icons
+        const int y = pad + (int)i * row, ty = y + icon / 2 - (2 + 7) * k + k / 2; // text: the capitals centred on the icons
         pod16(r.known ? team_rgb(r.colour) : 0x9A9AA6, px);
         if (r.out) grey(px, 256);
-        s_panel.image(px, 16, 16, 0, y, k);
-        s_panel.text(r.name, x_name - 2 * k, ty + 2 * k, k, r.out ? 0x9A9AA6 : r.me ? 0xFFD84A : 0xFFFFFF, true);
+        s_panel.image(px, 16, 16, pad, y, k);
+        s_panel.text(r.name, pad + x_name - 2 * k, ty + 2 * k, k, r.out ? 0x9A9AA6 : r.me ? 0xFFD84A : 0xFFFFFF, true);
         if (stats && r.known) {
             memcpy(px, heart16(), sizeof px);
             if (r.out) grey(px, 256);
-            s_panel.image(px, 16, 16, x_heart, y, k);
-            s_panel.text(std::to_string(r.health), x_hp - 2 * k, ty + 4 * k, k, r.out ? 0x9A9AA6 : 0xFFFFFF);
+            s_panel.image(px, 16, 16, pad + x_heart, y, k);
+            s_panel.text(std::to_string(r.health), pad + x_hp - 2 * k, ty + 4 * k, k, r.out ? 0x9A9AA6 : 0xFFFFFF);
             pod16(team_rgb(r.colour), px);
             if (r.out) grey(px, 256);
-            s_panel.image(px, 16, 16, x_bud, y, k);
-            s_panel.text(std::to_string(r.buddies), x_budn - 2 * k, ty + 4 * k, k, r.out ? 0x9A9AA6 : 0xFFFFFF);
+            s_panel.image(px, 16, 16, pad + x_bud, y, k);
+            s_panel.text(std::to_string(r.buddies), pad + x_budn - 2 * k, ty + 4 * k, k, r.out ? 0x9A9AA6 : 0xFFFFFF);
         }
-        s_panel.text(r.ping, (stats ? x_ping : x_name + name_w * k + col) - 2 * k, ty + 4 * k, k, r.ping_rgb);
+        s_panel.text(r.ping, pad + (stats ? x_ping : x_name + name_w * k + col) - 2 * k, ty + 4 * k, k, r.ping_rgb);
     }
     s_ov[2].rgba = s_panel.px.data();
     s_ov[2].w = s_panel.w;
