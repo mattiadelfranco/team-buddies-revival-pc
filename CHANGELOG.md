@@ -6,10 +6,20 @@
 - Online page in the launcher: open rooms, Quick Match, new rooms and room codes, with the mouse and keyboard.
 - Online: the host picks the battle (type, map, limit, toys) in the launcher's waiting room; the game opens straight in it.
 - One launcher for the USA and the European disc: it starts the game of the disc you pick.
-- European disc: pick the language in the launcher (Settings, Game); the game starts in it, no language screen.
+- European disc (SCES-02986): pick the language in the launcher (Settings, Game); the game starts in it, no language screen.
 
 ### Changed
 - The game opens straight at the main menu: no logos or intro movies.
+
+## 0.11.0 - 2026-12-08
+
+### Added
+- European disc (SCES-02986) support, experimental: build it from source, the downloads stay USA-only. Thanks Mattia!
+- The other European disc (SCES-01923, English/French/German), experimental, also built from source.
+
+### Fixed
+- Saving no longer stutters the game, and a save finished right before quitting is kept.
+- Reverb no longer reads the wrong spot in sound memory with some room sizes.
 
 ## 0.10.0 - 2026-12-07
 
