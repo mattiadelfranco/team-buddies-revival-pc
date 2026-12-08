@@ -14,7 +14,6 @@ A zip file (stored or deflated) with:
 | `manifest.json` | what the level is (below) |
 | `level.bind` | the level: the BIND of a `BUDDIES.DAT` level entry, as the level editor writes it |
 | `level/` | or the same files one by one: `<NAME>.TIM`, `TIM.BND`, `MDL.BND`, `<NAME>.PLD`, `<NAME>.PND`, `<NAME>.CL2`, `<NAME>.PTH` |
-
 | `textures/<hash>.png` | texture pictures, drawn while the level is picked (below) |
 
 Other files are left alone (room for later: a preview, a loading picture).
