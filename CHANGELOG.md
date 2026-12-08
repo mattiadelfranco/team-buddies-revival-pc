@@ -18,6 +18,7 @@
 - Modern HUD: health and ammo stacked in the bottom-left corner and the timer at the top, redrawn as crisp pixel art
   with the Volter font (`hud_style = original` brings back the game's own).
 - The game's letters are drawn in the Volter pixel font, in menus and briefings too (`font = game` brings back its own).
+- Online, in battle: a player list in the bottom-right corner, everyone's nickname and ping (it replaces the ping chip).
 
 ## 0.11.0 - 2026-12-08
 

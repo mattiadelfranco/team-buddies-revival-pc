@@ -14,6 +14,8 @@
 #include "platform_common.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -226,18 +228,20 @@ static int text_w(const std::string& s) {
     for (char c : s) if (const VolterGlyph* g = glyph(c)) w += g->w;
     return w;
 }
-// the text's mask, 2 pixels of room on every side for the outline and the shadow (font pixels)
-static void text_mask(const std::string& s, std::vector<u8>& m, int& w, int& h) {
+// the text's mask, 2 pixels of room on every side for the outline and the shadow (font pixels): the digits' 7 rows
+// (from the capitals' top to the baseline), or with full all of Volter's rows (accents above, descenders below)
+static void text_mask(const std::string& s, std::vector<u8>& m, int& w, int& h, bool full = false) {
+    const int r0 = full ? 0 : VOLTER_TOP - 6, rows = full ? VOLTER_ROWS : 7;
     w = text_w(s) + 4;
-    h = 7 + 4;
+    h = rows + 4;
     m.assign((size_t)w * h, 0);
     int x = 2;
     for (char c : s) {
         const VolterGlyph* g = glyph(c);
         if (!g) continue;
-        for (int r = 0; r < 7; r++) // the digits' rows: from the capitals' top to the baseline
+        for (int r = 0; r < rows; r++)
             for (int i = 0; i < g->w; i++)
-                if (g->rows[VOLTER_TOP - 6 + r] >> i & 1) m[(size_t)(r + 2) * w + x + i] = 1;
+                if (g->rows[r0 + r] >> i & 1) m[(size_t)(r + 2) * w + x + i] = 1;
         x += g->w;
     }
 }
@@ -258,11 +262,16 @@ struct Canvas {
         for (int y = 0; y < sh * k; y++)
             for (int x = 0; x < sw * k; x++) blend(x0 + x, y0 + y, src[(y / k) * sw + x / k]);
     }
-    // white digits, a 1-pixel dark outline, a hard shadow one pixel down-right (font pixels of k window pixels)
-    void text(const std::string& s, int x0, int y0, int k) {
+    void fill(int x0, int y0, int fw, int fh, u32 c) {
+        for (int y = y0; y < y0 + fh; y++)
+            for (int x = x0; x < x0 + fw; x++) blend(x, y, c);
+    }
+    // text (white unless told), a 1-pixel dark outline, a hard shadow one pixel down-right (font pixels of k window
+    // pixels); full: all of Volter's rows (names), else the digits'
+    void text(const std::string& s, int x0, int y0, int k, u32 colour = 0xFFFFFF, bool full = false) {
         std::vector<u8> m;
         int w, h;
-        text_mask(s, m, w, h);
+        text_mask(s, m, w, h, full);
         auto M = [&](int x, int y) { return x >= 0 && y >= 0 && x < w && y < h && m[(size_t)y * w + x]; };
         std::vector<u32> img((size_t)w * h, 0);
         for (int y = 0; y < h; y++)
@@ -272,15 +281,15 @@ struct Canvas {
                     for (int dx = -1; dx <= 1; dx++) { ol |= M(x + dx, y + dy); sh |= M(x - 1 + dx, y - 1 + dy); }
                 u32 c = sh ? premul(0, 0, 0, 102) : 0;
                 if (ol) c = opaque(0x14141A);
-                if (M(x, y)) c = opaque(0xFFFFFF);
+                if (M(x, y)) c = opaque(colour);
                 img[(size_t)y * w + x] = c;
             }
         image(img.data(), w, h, x0, y0, k);
     }
 };
 
-static Canvas s_left, s_top;
-static FpsOverlay s_ov[2];
+static Canvas s_left, s_top, s_panel;
+static FpsOverlay s_ov[3];
 
 // the icon pixel's size in window pixels for a picture vh lines tall: about the game's own HUD at hud_scale
 static int unit(double vh) { return std::max(1, (int)std::lround(vh * std::clamp(g_settings.hud_scale, 50, 100) / 100.0 / 340)); }
@@ -296,8 +305,103 @@ bool hud_modern_margin(int area_w, int area_h, float& mx, float& my) {
     return true;
 }
 
+// ---------------------------------------------------------------- online: the player list
+// Bottom right, in the battle: a row a player, its nickname (this machine's own in yellow) and its ping (green, yellow,
+// red as it grows; orange while this machine waits for its input; "OUT" once it left), on a dark panel, in Volter at
+// half the HUD numbers' size. It takes the place of the ping chip (fps_counter.cpp). TB_HUD_PLAYERS (tests, offline):
+// "Mattia*:34,Luca:120,Ada!:0" stands in for the session (* this machine, ! out, a ping under 0: not known).
+static std::string s_panel_key;
+static bool s_panel_on;
+
+bool hud_modern_panel() { return s_panel_on; }
+
+static NetPlayers players_now() {
+    NetPlayers r = netplay_players();
+    if (const char* e = getenv("TB_HUD_PLAYERS")) {
+        r = NetPlayers();
+        for (const char* p = e; *p && r.count < 6;) {
+            NetPlayer& q = r.p[r.count];
+            const char* end = strchr(p, ',');
+            std::string item = end ? std::string(p, end - p) : std::string(p);
+            const size_t colon = item.rfind(':');
+            std::string name = item.substr(0, colon);
+            if (!name.empty() && name.back() == '!') { q.out = true; name.pop_back(); }
+            if (!name.empty() && name.back() == '*') { q.me = true; r.me = r.count; name.pop_back(); }
+            snprintf(q.name, sizeof q.name, "%s", name.c_str());
+            q.ms = colon != std::string::npos ? atoi(item.c_str() + colon + 1) : -1;
+            q.host = r.count == 0;
+            r.count++;
+            if (!end) break;
+            p = end + 1;
+        }
+    }
+    return r;
+}
+
+// a nickname as the font's Latin-1 letters (the launcher writes UTF-8: two-byte letters up to U+00FF become one byte)
+static std::string latin1(const char* s) {
+    std::string r;
+    for (const u8* p = (const u8*)s; *p; p++) {
+        if ((p[0] == 0xC2 || p[0] == 0xC3) && (p[1] & 0xC0) == 0x80) { r += (char)(((p[0] & 3) << 6) | (p[1] & 0x3F)); p++; }
+        else if (*p < 0x80) r += (char)*p;
+    }
+    return r;
+}
+
+static void ping_text(const NetPlayer& q, std::string& t, u32& c) {
+    if (q.out) { t = "OUT"; c = 0x9A9AA6; return; }
+    if (q.ms < 0) { t = "--"; c = 0xB8B8C4; return; }
+    t = std::to_string(std::min(q.ms, 999)) + "MS";
+    c = q.stall ? 0xFF9628 : q.ms < 80 ? 0x7CF06A : q.ms < 150 ? 0xFFD84A : 0xFF5A4A;
+}
+
+// the panel's pixels for players np at k window pixels a font pixel: false = nothing to show
+static bool build_panel(const NetPlayers& np, int k) {
+    std::string key = std::to_string(k);
+    for (int i = 0; i < np.count; i++) {
+        std::string t;
+        u32 c;
+        ping_text(np.p[i], t, c);
+        key += std::string("|") + np.p[i].name + (np.p[i].me ? "*" : "") + t + std::to_string(c);
+    }
+    if (key == s_panel_key) return s_panel.w > 0;
+    s_panel_key = key;
+    const int pad = 4 * k, row = (VOLTER_ROWS + 1) * k, gapx = 8 * k;
+    int name_w = 0, ping_w = 0;
+    for (int i = 0; i < np.count; i++) {
+        std::string t;
+        u32 c;
+        ping_text(np.p[i], t, c);
+        name_w = std::max(name_w, text_w(latin1(np.p[i].name)));
+        ping_w = std::max(ping_w, text_w(t));
+    }
+    s_panel.w = 2 * pad + (name_w + ping_w + 4) * k + gapx;
+    s_panel.h = 2 * pad + np.count * row + 2 * k;
+    s_panel.px.assign((size_t)s_panel.w * s_panel.h, 0);
+    s_panel.fill(0, 0, s_panel.w, s_panel.h, premul(12, 12, 20, 150)); // the panel, the picture showing through
+    s_panel.fill(0, 0, s_panel.w, k, premul(255, 255, 255, 70));       // a light edge all round
+    s_panel.fill(0, s_panel.h - k, s_panel.w, k, premul(255, 255, 255, 70));
+    s_panel.fill(0, k, k, s_panel.h - 2 * k, premul(255, 255, 255, 70));
+    s_panel.fill(s_panel.w - k, k, k, s_panel.h - 2 * k, premul(255, 255, 255, 70));
+    for (int i = 0; i < np.count; i++) {
+        const NetPlayer& q = np.p[i];
+        std::string t;
+        u32 c;
+        ping_text(q, t, c);
+        const int y = pad + i * row - k;
+        s_panel.text(latin1(q.name), pad - 2 * k, y, k, q.out ? 0x9A9AA6 : q.me ? 0xFFD84A : 0xFFFFFF, true);
+        s_panel.text(t, s_panel.w - pad - (text_w(t) + 2) * k, y + 2 * k, k, c);
+    }
+    s_ov[2].rgba = s_panel.px.data();
+    s_ov[2].w = s_panel.w;
+    s_ov[2].h = s_panel.h;
+    s_ov[2].version++;
+    return true;
+}
+
 int hud_modern_overlays(int ww, int wh, const FpsOverlay** out) {
     int n = 0;
+    s_panel_on = false;
     if (!hud_modern_on() || ww <= 0 || wh <= 0) return 0;
     const bool any = s_shown[P_HEALTH].on || s_shown[P_AMMO].on || s_shown[P_TIMER].on;
     if (!any) return 0;
@@ -353,6 +457,17 @@ int hud_modern_overlays(int ww, int wh, const FpsOverlay** out) {
         s_ov[1].x = px0 + ((int)vw - s_top.w) / 2;
         s_ov[1].y = py0 + margin - f;
         out[n++] = &s_ov[1];
+    }
+    // online, in the battle: the player list, bottom right
+    s_panel_on = false;
+    if (s_shown[P_HEALTH].on || s_shown[P_AMMO].on) {
+        const NetPlayers np = players_now();
+        if (np.count > 0 && build_panel(np, k)) {
+            s_ov[2].x = px0 + (int)vw - margin - s_panel.w;
+            s_ov[2].y = py0 + (int)vh - margin - s_panel.h;
+            out[n++] = &s_ov[2];
+            s_panel_on = true;
+        }
     }
     return n;
 }
