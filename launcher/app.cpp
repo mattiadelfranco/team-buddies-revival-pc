@@ -88,7 +88,8 @@ static bool s_play_after_choose;   // Play was pressed with no disc: start once 
 // and what the game recompiled from that disc is called after plat::kGameExe's name ("TeamBuddiesEU").
 // A game accepts only the disc it was recompiled from: the launcher starts the one of the disc it sees.
 struct KnownDisc { const char* key; const wchar_t* code; const wchar_t* region; const wchar_t* exe_suffix; };
-static const KnownDisc k_discs[] = {{"SLUS_008.69", L"SLUS-00869", L"USA", L""}, {"SCES_029.86", L"SCES-02986", L"Europe", L"EU"}};
+static const KnownDisc k_discs[] = {{"SLUS_008.69", L"SLUS-00869", L"USA", L""}, {"SCES_029.86", L"SCES-02986", L"Europe", L"EU"},
+                                     {"SCES_019.23", L"SCES-01923", L"Europe", L"EU2"}};
 struct DiscInfo { int state = 0; std::wstring title, detail, code; const KnownDisc* known = nullptr; } static s_disc; // 0 none, 1 recognised, 2 other game, 3 missing
 static const wchar_t* const kDefaultCode = L"SLUS-00869";
 static std::wstring s_saves_root;   // savedata/ (or TB_CARD_DIR): s_saves is this + the disc's code
@@ -2035,7 +2036,7 @@ void app_shots(const std::wstring& dir) { // dir ends in the separator
         ui::snapshot(dir + L"launcher_play_nodisc.png", draw, 2);
         s_disc.state = 2;
         s_disc.title = L"Not Team Buddies";
-        s_disc.detail = L"Other Game.cue \u00B7 the port needs SLUS-00869 or SCES-02986";
+        s_disc.detail = L"Other Game.cue \u00B7 the port needs SLUS-00869 or SCES-02986 or SCES-01923";
         ui::snapshot(dir + L"launcher_play_othergame.png", draw, 2);
         s_disc = disc;
         s_game = true;
