@@ -157,6 +157,7 @@ struct GpuDrawState {
     u8 icon_u = 0, icon_v = 0, icon_w = 0, icon_h = 0; // texel rectangle the glyph replaces
     s16 glyph = -1;        // >= 0: a letter of the game's fonts, drawn from its HD reconstruction (hd_text.cpp)
     float w2k = 1.f, w2c = 0.f; // widescreen 2D (gpu.cpp): a HUD primitive's x drawn at w2c + (x - w2c) * w2k
+    float w2ky = 1.f, w2cy = 0.f; // and its y at w2cy + (y - w2cy) * w2ky (hud_scale: smaller, towards its corner)
 };
 enum PrimFlags { PF_TEXTURED = 1, PF_SEMI = 2, PF_RAW = 4, PF_GOURAUD = 8 };
 struct VertexF {             // sub-pixel position, for in-between frames
@@ -308,6 +309,19 @@ void platform_restart_shown();        // ...up to HOME or its ONLINE screen (onl
 bool platform_restart_hidden();       // this frame is on that way (gpu.cpp: the window keeps its last picture)
 u64 gpu_flips();                      // frames the game has shown so far (its display start moved)
 bool gpu_frame_flat();                // widescreen 2D: the frame shown has no 3D (shown at 4:3)
+// hud_style = modern (hud_modern.cpp): a 2D primitive of a HUD group, as gpu.cpp's widescreen 2D pass holds it
+struct HudPrim {
+    GpuDrawState ds;
+    int flags;
+    bool rect;              // a sprite (else a polygon)
+    int x0, y0, x1, y1;     // screen bounds, VRAM pixels, inclusive
+    int u0, v0, tw, th;     // the texels it covers
+};
+bool hud_modern_on();
+// a HUD group of the frame (drawing area x, y, w, h; the display's width): true = it is the health, the ammo or the
+// timer, now drawn by hud_modern.cpp (the caller leaves its primitives out)
+bool hud_modern_take(const HudPrim* p, int n, int area_x, int area_y, int area_w, int area_h, int display_w);
+void hud_modern_frame();              // a frame was shown: what its HUD groups said becomes what is drawn
 void fps_game_frame();                // the game flipped to a new frame (FPS counter)
 extern Renderer* g_renderer;
 extern std::string g_base_dir;

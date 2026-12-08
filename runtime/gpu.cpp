@@ -247,6 +247,7 @@ static bool w2_frame3d() { return g_gte_mark_n[0] + g_gte_mark_n[1] >= 64; } // 
 static void w2_flip() {
     s_w2_vbl = 0;
     g_gte_frame++; // PGXP: what RTPS / RTPT left before the last frame is stale
+    hud_modern_frame();
     if (!g_wide2d) return;
     s_w2_flat_run = w2_frame3d() ? 0 : s_w2_flat_run + 1;
     s_w2_flat = s_w2_flat_run >= 2; // two in a row: one odd frame does not switch
@@ -255,7 +256,11 @@ static void w2_flip() {
     g_gte_mark_n[g_gte_mark_cur] = 0;
 }
 
-bool gpu_frame_flat() { return g_wide2d && s_w2_flat; }
+// the widescreen hack's squeeze of x (1: off; the pass then only makes the HUD smaller, hud_scale)
+static bool w2_hack() { return g_gpu_widescreen_hack && g_gpu_widescreen_q16 < 65536; }
+static float w2_narrow() { return w2_hack() ? g_gpu_widescreen_q16 / 65536.f : 1.f; }
+
+bool gpu_frame_flat() { return g_wide2d && s_w2_flat && w2_hack(); }
 
 static void w2_emit(const W2Prim& p) {
     const GpuDrawState& ds = p.ds;
@@ -286,23 +291,54 @@ static void w2_emit(const W2Prim& p) {
 // draws what is held: in the world (narrowed about each group's middle) or the HUD (anchored to an edge or the middle)
 static void w2_flush(bool world) {
     if (s_w2.empty()) return;
-    const float k = g_gpu_widescreen_q16 / 65536.f;
+    const float k = w2_narrow(), hs = std::clamp(g_settings.hud_scale, 50, 100) / 100.f;
     const GpuDrawState& a = s_w2[0].ds; // one drawing area for all of them
     const float left = a.clip_x1, w = (float)(a.clip_x2 - a.clip_x1 + 1);
+    const float top = a.clip_y1, h = (float)(a.clip_y2 - a.clip_y1 + 1);
     for (size_t g = 0; g < s_w2g.size(); g++) {
         const W2Group& gr = s_w2g[g];
         const size_t end = g + 1 < s_w2g.size() ? s_w2g[g + 1].first : s_w2.size();
-        const float mid = (gr.x0 + gr.x1 + 1) * 0.5f;
+        const float mid = (gr.x0 + gr.x1 + 1) * 0.5f, midy = (gr.y0 + gr.y1 + 1) * 0.5f;
         const float pivot = world ? mid : mid - left < w / 3 ? left : mid - left > w * 2 / 3 ? left + w : left + w / 2;
+        // hud_scale: the HUD smaller, towards the top or bottom edge it is near (or the middle)
+        const float pivoty = midy - top < h / 3 ? top : midy - top > h * 2 / 3 ? top + h : top + h / 2;
         const bool wide = (gr.x1 - gr.x0 + 1) * 5 >= w * 3; // pieces of a background or a bar across: as they are
         if (gpu_tracing())
-            plog("  w2 %s %d: %d,%d-%d,%d anchor %.0f\n", wide ? "wide" : world ? "world" : "hud", (int)(end - gr.first), gr.x0, gr.y0,
-                 gr.x1, gr.y1, pivot);
+            plog("  w2 %s %d: %d,%d-%d,%d anchor %.0f,%.0f\n", wide ? "wide" : world ? "world" : "hud", (int)(end - gr.first), gr.x0,
+                 gr.y0, gr.x1, gr.y1, pivot, pivoty);
+        if (!world && !wide && hud_modern_on()) { // hud_style = modern: health, ammo and timer drawn by hud_modern.cpp
+            std::vector<HudPrim> hp;
+            for (size_t i = gr.first; i < end; i++) {
+                const W2Prim& p = s_w2[i];
+                HudPrim h = {p.ds, p.flags, p.kind == W2_RECT, 0, 0, 0, 0, 0, 0, 0, 0};
+                if (p.kind == W2_RECT) {
+                    h.x0 = p.v[0].x; h.y0 = p.v[0].y; h.x1 = p.v[0].x + p.w - 1; h.y1 = p.v[0].y + p.h - 1;
+                    h.u0 = p.v[0].u; h.v0 = p.v[0].v; h.tw = p.w; h.th = p.h;
+                } else {
+                    int u1 = 0, v1 = 0;
+                    h.x0 = h.y0 = 1 << 20; h.x1 = h.y1 = -(1 << 20); h.u0 = h.v0 = 255;
+                    for (int k = 0; k < p.n; k++) {
+                        h.x0 = std::min(h.x0, (int)p.v[k].x); h.x1 = std::max(h.x1, (int)p.v[k].x);
+                        h.y0 = std::min(h.y0, (int)p.v[k].y); h.y1 = std::max(h.y1, (int)p.v[k].y);
+                        h.u0 = std::min<int>(h.u0, p.v[k].u); u1 = std::max<int>(u1, p.v[k].u);
+                        h.v0 = std::min<int>(h.v0, p.v[k].v); v1 = std::max<int>(v1, p.v[k].v);
+                    }
+                    h.tw = u1 - h.u0 + 1;
+                    h.th = v1 - h.v0 + 1;
+                }
+                hp.push_back(h);
+            }
+            if (hud_modern_take(hp.data(), (int)hp.size(), a.clip_x1, a.clip_y1, (int)w, (int)h, gpu_display().w)) continue;
+        }
         for (size_t i = gr.first; i < end; i++) {
             W2Prim& p = s_w2[i];
             if (!wide) {
-                p.ds.w2k = k;
+                p.ds.w2k = world ? k : k * hs;
                 p.ds.w2c = pivot;
+                if (!world) {
+                    p.ds.w2ky = hs;
+                    p.ds.w2cy = pivoty;
+                }
             }
             w2_emit(p);
         }
@@ -359,7 +395,7 @@ static void w2_submit(const W2Prim& p) {
 // every vblank: draw what is left, follow the settings, count vblanks without a new frame
 static void w2_vblank() {
     w2_flush();
-    const bool on = g_gpu_widescreen_hack && g_settings.widescreen_2d && g_gpu_widescreen_q16 < 65536;
+    const bool on = g_settings.widescreen_2d && (w2_hack() || g_settings.hud_scale < 100 || hud_modern_on());
     if (on != g_wide2d) {
         g_wide2d = on;
         memset(g_gte_marks, 0, sizeof g_gte_marks);
