@@ -97,7 +97,7 @@ const u32 MAGIC = 0x504E4254; // "TBNP"
 //     every battle, toy and option is open there too (online_menu.cpp: flow_open's words on that build)
 // 20: the battle picked in the launcher comes with START (Start.battle) and BATTLE SELECT and TEAM SELECT go by
 //     themselves (online_menu.cpp: the flow with netplay_battle)
-const u16 PROTO = 22; // 4: the frames of a load take no input (netplay_sync);
+const u16 PROTO = 23; // 4: the frames of a load take no input (netplay_sync);
                       // 5: views 3 and 4 take no time (online_view.cpp);
                       // 6: up to six players (six.cpp); 7: the teams' bases drawn for every battle (six.cpp: bases_online)
                       // 8: 5 or 6 players: more land on Chocks Wahay! (six.cpp: six_more_land)
@@ -113,6 +113,7 @@ const u16 PROTO = 22; // 4: the frames of a load take no input (netplay_sync);
                       //     custom levels (cdrom.cpp: maps/*.tbmap); the disc's levels in its fingerprint (cd_dat_hash);
                       //     the host's custom level goes to every player before the start (Lobby / Ready / Start .pack,
                       //     P_PACKNEED, P_PACK), the session sees that one alone (cd_session_pack)
+                      // 23: the game's loads read 8 times as fast (cdrom.cpp: FAST_READ): their frames are fewer
 const double SIX_CPI = 1.0; // 5-6 players: the session's CPU, cycles per instruction (the console: 2; 1.5 can hang a load)
 const int DEFAULT_PORT = 7845;
 const int MAX_PLAYERS = 6;   // 5 and 6: g_six, a second multitap in port 2 (six.cpp, sio.cpp)
