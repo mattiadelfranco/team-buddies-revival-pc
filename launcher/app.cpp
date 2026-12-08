@@ -568,7 +568,7 @@ enum Ids { // widget ids (segmented buttons use id*32+segment, keep these below 
     ID_ICONS = 70, ID_VIBRATION, ID_ANALOG,
     ID_UPDATE = 80, ID_UPDATE_AUTO, ID_UPDATE_PAGE, ID_UPDATE_BAR,
     ID_BIND_DEV = 90, ID_BIND = 100, // ID_BIND + action * 8 + 0/1: key slots, 2/3: their clear buttons, 4: controller
-    ID_ONLINE = 800, ID_ONL_QUICK, ID_ONL_PUBLIC, ID_ONL_PRIVATE, ID_ONL_JOIN, ID_ONL_CODE,
+    ID_ONLINE = 800, ID_ONL_QUICK, ID_ONL_PUBLIC, ID_ONL_PRIVATE, ID_ONL_JOIN, ID_ONL_CODE, ID_ONL_NAME,
     ID_ONL_ROOM = 810, // + 0..11: the listed rooms' Join buttons
     ID_ONL_START = 830, ID_ONL_LEAVE, ID_ONL_EMOTE, // ID_ONL_EMOTE + 0..3: quick chat
     ID_BT_TYPE = 840, ID_BT_MAP, ID_BT_LIMIT, ID_BT_TOYS, // the host's battle
@@ -1459,6 +1459,9 @@ static float notes_list(const std::vector<NoteLine>& notes, Rc view, float& scro
 struct OnlineIds { int state = 0; std::wstring key; uint64_t build = 0, disc = 0; } static s_ids; // 0 none, 1 asking, 2 known, 3 failed
 static std::mutex s_ids_mutex;
 static std::string s_code;      // the room code being typed
+static std::string s_name;      // the nickname being typed (its cleaned copy is g_settings.nickname)
+static bool s_name_on = false;  // keys go to the nickname, not the room code
+static bool s_name_read = false; // s_name holds the settings' nickname
 static bool s_list_on;          // the room list runs (online_list_start)
 
 static void online_changed() { plat::post(MSG_ONLINE, 0); }
@@ -1674,7 +1677,8 @@ static void page_room() {
         const int st = v.slot[k];
         fill(s, st ? col::surface_high : col::surface_low, 12);
         if (st) fill({s.x, s.y, 6, s.h}, kTeam[k], 3);
-        text(L"P" + std::to_wstring(k + 1) + (k == v.me && st ? L"  (you)" : L""), {s.x + 16, s.y + 12, s.w - 24, 20}, F_LABEL,
+        const std::wstring who = st && !v.name[k].empty() ? plat::from_utf8(v.name[k]) : L"P" + std::to_wstring(k + 1);
+        text(who + (k == v.me && st ? L"  (you)" : L""), {s.x + 16, s.y + 12, s.w - 24, 20}, F_LABEL,
              st ? col::on_surface : col::on_surface_variant);
         static const wchar_t* const kState[] = {L"Empty", L"Joining...", L"In", L"Ready"};
         text(k == 0 && st ? L"Host" : kState[std::clamp(st, 0, 3)], {s.x + 16, s.y + 38, s.w - 24, 20}, F_BODY_SMALL,
@@ -1710,6 +1714,14 @@ static void page_room() {
 
 void app_char(wchar_t c) {
     if (s_page != 3 || s_game) return;
+    if (s_name_on) { // the nickname: printable ASCII, saved as it is typed
+        if (c == L'\b') { if (!s_name.empty()) s_name.pop_back(); }
+        else if (c >= L' ' && c <= L'~' && (int)s_name.size() < NICKNAME_MAX && !(c == L' ' && s_name.empty())) s_name += (char)c;
+        g_settings.nickname = settings_nickname(s_name);
+        save();
+        plat::redraw();
+        return;
+    }
     if (c == L'\b') { if (!s_code.empty()) s_code.pop_back(); }
     else {
         const char u = (char)towupper(c);
@@ -1753,15 +1765,25 @@ static void page_online() {
     const float ky = mc.y + 94, lw = text_width(L"Got a code? Type it:", F_BODY) + 16;
     text(L"Got a code? Type it:", {mc.x + 20, ky, lw, 40}, F_BODY, col::on_surface_variant);
     const float kx = mc.x + 20 + lw;
+    if (clicked(ID_ONL_CODE, {kx, ky, 5 * 36, 40})) s_name_on = false;
     for (int i = 0; i < 5; i++) {
         Rc b = {kx + i * 36, ky, 32, 40};
         const bool cur = (int)s_code.size() == i;
         fill(b, col::surface_highest, 8);
-        if (cur && ready) stroke(b, col::primary, 8, 2);
+        if (cur && ready && !s_name_on) stroke(b, col::primary, 8, 2);
         if (i < (int)s_code.size()) text(std::wstring(1, (wchar_t)s_code[i]), b, F_TITLE, col::on_surface, A_CENTER);
     }
     if (button_filled(ID_ONL_JOIN, {kx + 5 * 36 + 10, ky, 96, 40}, L"Join", 0, ready && server && s_code.size() == 5))
         online_go({"--code", s_code});
+    // the nickname the other players see (the game's player list, the waiting room): click, then type
+    if (!s_name_read) { s_name = g_settings.nickname; s_name_read = true; }
+    const Rc nb = {mc.r() - 20 - 200, ky, 200, 40};
+    if (clicked(ID_ONL_NAME, nb)) s_name_on = true;
+    fill(nb, col::surface_highest, 8);
+    if (s_name_on && !s_game) stroke(nb, col::primary, 8, 2);
+    const bool typed = !s_name.empty() || s_name_on;
+    text(typed ? plat::from_utf8(s_name) + (s_name_on ? L"|" : L"") : L"Your name", {nb.x + 14, nb.y, nb.w - 28, nb.h},
+         F_BODY, typed ? col::on_surface : col::on_surface_variant);
 
     // the server's listed rooms
     Rc lc = {cx, 292, cw, H - kFooterH - 292 - 16};

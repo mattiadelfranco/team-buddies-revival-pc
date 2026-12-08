@@ -7,6 +7,8 @@
 - Online: the host picks the battle (type, map, limit, toys) in the launcher's waiting room; the game opens straight in it.
 - One launcher for the USA and the European disc: it starts the game of the disc you pick.
 - European disc (SCES-02986): pick the language in the launcher (Settings, Game); the game starts in it, no language screen.
+- Online nicknames: type yours on the launcher's Online page; every player of a room sees everyone's name and ping
+  (the waiting room shows them now; the in-game player list will use them).
 
 ### Changed
 - The game opens straight at the main menu: no logos or intro movies.

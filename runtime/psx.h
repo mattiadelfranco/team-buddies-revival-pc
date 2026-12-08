@@ -373,6 +373,24 @@ struct PingInfo {
     bool stall[6] = {}, there[6] = {};
 };
 PingInfo netplay_pings();
+// the player list (display only): every player of the session in player order, with the nickname it chose
+// (teambuddies.ini nickname; "Player N" when it chose none: named false) and this machine's round trip to it as the
+// ping chip has it (ms -1: not known, and always for this machine's own player without a referee; with the match
+// server as input referee: each player's round trip to the server, this machine's own too). host: player 1, who
+// made the room; out: it left or lost its connection (renewed with the pings, about once a second). count 0: no
+// session. Any thread.
+struct NetPlayer {
+    char name[16] = {};
+    bool named = false, me = false, host = false, out = false, stall = false;
+    int ms = -1;
+    u8 via = 0; // as PingInfo's
+};
+struct NetPlayers {
+    int count = 0, me = 0;
+    bool referee = false;
+    NetPlayer p[6];
+};
+NetPlayers netplay_players();
 bool netplay_rushing();       // a frame run to catch up with the input referee: unpaced
 double netplay_ref_hz();      // the input referee's clock in Hz (its tick), 0 without one: online pacing
 bool netplay_warping();       // a session's first frames: run unseen, unpaced and silent up to BATTLE SELECT
@@ -390,6 +408,7 @@ struct LobbyInfo {
     int slots = 4;                      // how many players the room takes
     int ping[6] = {-1, -1, -1, -1, -1, -1}; // ms, -1 unknown
     int slot[6] = {};                   // LobbySlot
+    std::string name[6];                // nicknames ("" = none chosen, or not known yet)
     bool can_start = false;             // the host may press START
 };
 LobbyInfo netplay_lobby();     // a copy, any time

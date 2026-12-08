@@ -15,6 +15,18 @@ static std::string trim(const std::string& s) {
     return a == std::string::npos ? "" : s.substr(a, b - a + 1);
 }
 
+std::string settings_nickname(const std::string& in) {
+    std::string out;
+    for (char c : in) {
+        if (c < ' ' || c > '~') continue;
+        if (c == ' ' && (out.empty() || out.back() == ' ')) continue;
+        if ((int)out.size() >= NICKNAME_MAX) break;
+        out += c;
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
 static const char* const k_aspect_names[ASPECT_COUNT] = {"4:3", "16:9", "stretch", "wide", "pixels"};
 const char* const k_aa_names[AA_COUNT] = {"off", "fxaa", "msaa2x", "msaa4x", "msaa8x", "ssaa2x", "ssaa4x", "ssaa8x"};
 const char* const k_tex_filter_names[TEX_COUNT] = {"off", "bilinear", "xbr", "ai"};
@@ -136,6 +148,7 @@ void settings_load(const std::string& path) {
     }
     if (kv.count("online_address")) s.online_address = kv["online_address"];
     I("online_port", s.online_port);
+    if (kv.count("nickname")) s.nickname = settings_nickname(kv["nickname"]);
     if (kv.count("match_server")) s.match_server = kv["match_server"];
     I("log_level", s.log_level);
     for (int a = 0; a < BA_COUNT; a++) {
@@ -256,6 +269,8 @@ bool settings_save(const std::string& path) {
         f << "; online play (F9): last address joined and the UDP port\n";
         f << "online_address = " << s.online_address << "\n";
         f << "online_port = " << s.online_port << "\n";
+        f << "; online play: the name the other players see (up to 15 letters, digits or signs; empty = Player N)\n";
+        f << "nickname = " << s.nickname << "\n";
         f << "; matchmaking server for Quick Match and room codes (host name or IP, optionally :port)\n";
         f << "match_server = " << s.match_server << "\n";
         f << "log_level = " << s.log_level << "\n\n";
