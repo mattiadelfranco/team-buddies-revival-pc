@@ -334,11 +334,15 @@ struct Row {
 inline bool in_ram(u32 a) { return a >= 0x80000000u && a < 0x80200000u; }
 u32 links() { return g_six ? 0x8000B000u : ra(0x800BB37Cu); } // per view 12 bytes: view, camera, player (online_view.cpp)
 
-// the team colours (team +0), as the buddies wear them
-u32 team_rgb(int c) {
-    static const u32 k[16] = {0x2E6BFF, 0x2E6BFF, 0xE8402A, 0xE8402A, 0x3CC24A, 0x3CC24A, 0xB050E8, 0xB050E8,
-                              0xFFD02A, 0xFFD02A, 0xFF8A2A, 0xFF8A2A, 0xFF7AC8, 0xFF7AC8, 0xE8E8F0, 0xE8E8F0};
-    return c >= 0 && c < 16 ? k[c] : 0x9A9AA6;
+// the team colours (team +0: 0 blue, 1 brown, 2 green, 3 grey, 4 orange, 5 pink, 6 purple, 7 red, 8 yellow), as the
+// buddies wear them (the shades of the teams' palettes the game loads for a battle: dark, base, light)
+struct TeamShades { u32 dark, base, light; };
+TeamShades team_shades(int c) {
+    static const TeamShades k[9] = {
+        {0x0060D8, 0x0078F8, 0x70B0F0}, {0x804828, 0xB86840, 0xF88850}, {0x709040, 0x98C058, 0xC0F870},
+        {0x505060, 0x707080, 0xB0B0C0}, {0xC86008, 0xF87810, 0xF8A858}, {0xC04040, 0xF85858, 0xF8A8A0},
+        {0x8800A8, 0xB000E0, 0xD870F8}, {0x880000, 0xB80000, 0xF85048}, {0xD0B800, 0xE8F800, 0xF8F8A8}};
+    return c >= 0 && c < 9 ? k[c] : TeamShades{0x606068, 0x9A9AA6, 0xC8C8D0};
 }
 } // namespace
 
@@ -429,15 +433,7 @@ static void paint16(const std::vector<int>& reg, const std::vector<Part>& parts,
             o = opaque(c);
         }
 }
-static u32 shade(u32 rgb, int pct) { // lighter (pct > 0) or darker
-    u32 r = 0;
-    for (int k = 0; k < 24; k += 8) {
-        const int v = (rgb >> k) & 255;
-        r |= (u32)std::clamp(pct > 0 ? v + (255 - v) * pct / 100 : v * (100 + pct) / 100, 0, 255) << k;
-    }
-    return r;
-}
-static void pod16(u32 rgb, u32* out) {
+static void pod16(const TeamShades& t, u32* out) {
     std::vector<int> reg(256);
     for (int y = 0; y < 16; y++)
         for (int x = 0; x < 16; x++) {
@@ -445,7 +441,7 @@ static void pod16(u32 rgb, u32* out) {
             const double ey = std::max(0.0, std::fabs(cy) - 2.5);
             reg[y * 16 + x] = cx * cx / (4.6 * 4.6) + ey * ey / (4.6 * 4.6) <= 1 ? 1 : 0;
         }
-    paint16(reg, {{rgb, shade(rgb, 45), shade(rgb, -40)}}, out);
+    paint16(reg, {{t.base, t.light, t.dark}}, out);
     out[4 * 16 + 5] = out[5 * 16 + 5] = out[6 * 16 + 5] = opaque(0xFFF4E8); // a shine
 }
 static const u32* heart16() {
@@ -506,7 +502,7 @@ static bool build_panel(const std::vector<Row>& rows, int k) {
     for (size_t i = 0; i < rows.size(); i++) {
         const Row& r = rows[i];
         const int y = pad + (int)i * row, ty = y + icon / 2 - (2 + 7) * k + k / 2; // text: the capitals centred on the icons
-        pod16(r.known ? team_rgb(r.colour) : 0x9A9AA6, px);
+        pod16(team_shades(r.known ? r.colour : -1), px);
         if (r.out) grey(px, 256);
         s_panel.image(px, 16, 16, pad, y, k);
         s_panel.text(r.name, pad + x_name - 2 * k, ty + 2 * k, k, r.out ? 0x9A9AA6 : r.me ? 0xFFD84A : 0xFFFFFF, true);
@@ -515,7 +511,7 @@ static bool build_panel(const std::vector<Row>& rows, int k) {
             if (r.out) grey(px, 256);
             s_panel.image(px, 16, 16, pad + x_heart, y, k);
             s_panel.text(std::to_string(r.health), pad + x_hp - 2 * k, ty + 4 * k, k, r.out ? 0x9A9AA6 : 0xFFFFFF);
-            pod16(team_rgb(r.colour), px);
+            pod16(team_shades(r.colour), px);
             if (r.out) grey(px, 256);
             s_panel.image(px, 16, 16, pad + x_bud, y, k);
             s_panel.text(std::to_string(r.buddies), pad + x_budn - 2 * k, ty + 4 * k, k, r.out ? 0x9A9AA6 : 0xFFFFFF);
