@@ -7,6 +7,9 @@ its own.
 
 ## What is in one
 
+The full reference of the format (every check, the BIND layout, the texture hash, how the game and online play use a
+package) is [TBMAP_FORMAT.md](TBMAP_FORMAT.md); in short:
+
 A zip file (stored or deflated) with:
 
 | File | What it is |

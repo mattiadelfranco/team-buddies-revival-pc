@@ -1,4 +1,5 @@
 // tbmap.h - custom levels: the .tbmap package (a zip file) and what the port takes from it.
+// The format's reference: docs/TBMAP_FORMAT.md.
 //
 // A package holds:
 //   manifest.json   {"format": 1, "id": "author.map-name", "version": "1.0.0", "name": "...", "author": "...",
