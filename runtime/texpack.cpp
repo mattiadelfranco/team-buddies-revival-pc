@@ -38,7 +38,8 @@ std::atomic<u32> s_gen{1};   // anything in the maps above, or dumping
 void update() { s_active = !s_global.empty() || !s_level.empty() || !s_dump.empty(); s_gen++; }
 
 bool parse_name(const std::string& name, u64& h) {
-    if (name.size() != 20 || strcasecmp(name.c_str() + 16, ".png") != 0) return false;
+    if (name.size() != 20 || name[16] != '.' || (name[17] | 0x20) != 'p' || (name[18] | 0x20) != 'n' || (name[19] | 0x20) != 'g')
+        return false;
     h = 0;
     for (int i = 0; i < 16; i++) {
         const char c = name[i];
