@@ -496,6 +496,24 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
             out.modes |= bit;
         }
     }
+    if (const Json* mu = m.get("music")) {
+        if (mu->kind != Json::NUM || mu->num != (int)mu->num || mu->num < 0 || mu->num > 7) {
+            err = "manifest.json: \"music\" must be one of the game's tracks, 0 to 7";
+            return false;
+        }
+        out.music = (int)mu->num;
+    }
+    if (const Json* cr = m.get("crates")) {   // [[normal, mega] x 6]
+        bool ok = cr->kind == Json::ARR && cr->arr.size() == 6;
+        for (size_t i = 0; ok && i < cr->arr.size(); i++) {
+            const Json& pr = cr->arr[i];
+            ok = pr.kind == Json::ARR && pr.arr.size() == 2;
+            for (size_t k = 0; ok && k < 2; k++)
+                ok = pr.arr[k].kind == Json::NUM && pr.arr[k].num == (int)pr.arr[k].num && pr.arr[k].num >= 0 && pr.arr[k].num < 180;
+            if (ok) out.crates.emplace_back((int)pr.arr[0].num, (int)pr.arr[1].num);
+        }
+        if (!ok) { err = "manifest.json: \"crates\" must be 6 pairs of toys [normal, mega], 0 to 179"; return false; }
+    }
     // format 2: {"type": "capture", "players": 4, "rules": 6}, one per battle type
     if (const Json* battles = m.get("battles")) {
         if (battles->kind != Json::ARR || battles->arr.empty() || battles->arr.size() > 4) {
