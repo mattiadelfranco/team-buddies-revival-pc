@@ -35,6 +35,7 @@ struct RoomView {
     int count = 0, me = 0, slots = 6, percent = 0;
     int slot[6] = {}, ping[6] = {-1, -1, -1, -1, -1, -1}; // LobbySlot: 0 empty, 1 joining, 2 in, 3 ready; ms
     std::string code, error;
+    std::string name[6]; // nicknames ("" = none chosen)
 };
 // BATTLE SELECT's choices as the game sends them (TBMAPS, TBTEXT): each map's records (battle type as the records
 // hold it, most players), and the words of the limits and the toys in the game's own text
