@@ -1662,9 +1662,9 @@ static bool map_pictures(Rc r, const std::string& cover, const std::string& mini
     const Picture* mp = map_picture(mini);
     if (!cv && !mp) return false;
     image(cv ? *cv : *mp, r, radius);
-    if (cv && mp && r.w >= 100) {
-        const float w = r.w * 0.42f, h = w * 0.75f;
-        const Rc m = {r.r() - w - 6, r.b() - h - 6, w, h};
+    if (cv && mp && r.w >= 90) {   // in the corner the name (in the middle) leaves free
+        const float w = r.w * 0.32f, h = w * 0.75f;
+        const Rc m = {r.r() - w - 5, r.b() - h - 5, w, h};
         fill({m.x - 2, m.y - 2, m.w + 4, m.h + 4}, col::surface_container, radius * 0.5f + 2);
         image(*mp, m, radius * 0.5f);
     }
@@ -2644,19 +2644,11 @@ static void page_maps() {
         const bool confirm = s_maps_confirm == (int)i;
         const std::wstring rm = confirm ? L"Remove for good" : L"Remove";
         const float rw = text_width(rm, F_LABEL) + 48, pw = m.ok ? 104 : 0, ew = m.ok ? 96 : 0;
-        // its cover and its map from above, side by side (what it has)
+        // its pictures: its cover with its map from above in a corner, or the one it has
         const std::string id = plat::to_utf8(m.id);
-        const Picture* cv = map_picture("cover_custom_" + id);
-        const Picture* mp = map_picture("custom_" + id);
         float tx = r.x + 20;
         const float ph = r.h - 20;
-        for (const Picture* p : {cv, mp})
-            if (p && m.ok) {
-                const float pw2 = ph * (float)p->w / (float)p->h;
-                image(*p, {tx - 8, r.y + 10, pw2, ph}, 8);
-                tx += pw2 + 10;
-            }
-        if (tx > r.x + 20) tx += 6;
+        if (m.ok && map_pictures({r.x + 12, r.y + 10, ph * 4 / 3, ph}, "cover_custom_" + id, "custom_" + id, 8)) tx = r.x + 12 + ph * 4 / 3 + 18;
         const float tw = r.w - rw - pw - ew - 68 - (tx - r.x - 20);
         text(title, {tx, r.y + 22, tw, 24}, F_TITLE, col::on_surface);
         text(detail, {tx, r.y + 48, tw, 20}, F_BODY_SMALL, m.ok ? col::on_surface_variant : col::error);
