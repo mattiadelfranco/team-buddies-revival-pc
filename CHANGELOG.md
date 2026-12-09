@@ -25,8 +25,10 @@
 - Online: the other players see the host's battle as it is picked (PROTO 25).
 - Editor page in the launcher: downloads the signed level editor, runs it in the browser, Edit on custom levels.
 - Online on the European disc: each player sees the game's text in their own language (pixel font).
+- Online: chat in the launcher's waiting room, with the quick chat in the same log; typed lines also show in the game (PROTO 26).
 
 ### Changed
+- Online: the match server is no longer the input referee by default (it dropped players about 300 ms away); the host can turn it on in the waiting room (online_referee).
 - A new install opens in 16:9 with a 1600 × 900 window; existing settings stay as they are.
 - The game opens straight at the main menu, without the logos and intro movies.
 - Online: the disc's levels are part of the disc check, so edited discs don't meet the original.
