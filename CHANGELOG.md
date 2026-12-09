@@ -28,6 +28,8 @@
 - Online: chat in the launcher's waiting room, with the quick chat in the same log; typed lines also show in the game (PROTO 26).
 
 ### Changed
+- Online: START in a battle opens a pause menu on your screen only; the battle goes on for the others (it used to pause
+  everyone). Online protocol 27: every player needs this version.
 - Online: the match server is no longer the input referee by default (it dropped players about 300 ms away); the host can turn it on in the waiting room (online_referee).
 - A new install opens in 16:9 with a 1600 × 900 window; existing settings stay as they are.
 - The game opens straight at the main menu, without the logos and intro movies.

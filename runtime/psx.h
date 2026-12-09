@@ -460,6 +460,7 @@ struct NetPlayers {
 NetPlayers netplay_players();
 bool netplay_rushing();       // a frame run to catch up with the input referee: unpaced
 double netplay_ref_hz();      // the input referee's clock in Hz (its tick), 0 without one: online pacing
+bool online_battle_running(); // online_pause.cpp: an online battle runs (from the game's state: alike everywhere)
 bool netplay_warping();       // a session's first frames: run unseen, unpaced and silent up to BATTLE SELECT
 void netplay_log_stats();     // log_level 2, with the speed line: the waits for the other players' inputs
 void netplay_machine_reset(); // during the soft reset: a session starting gets its settings, cards and inputs
