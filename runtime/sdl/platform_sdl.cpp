@@ -206,6 +206,12 @@ void platform_show_window() {
     }
 }
 
+void platform_hide_window() {
+    if (!s_window) return;
+    if (g_settings.display != DISPLAY_WINDOW) set_fullscreen(false); // it comes back as it was (platform_show_window)
+    SDL_HideWindow(s_window);
+}
+
 void platform_hold_frame() {
     sdl_submit(false); // the frame's drawing goes to the GPU as a present would send it
     platform_frame_pace();
@@ -421,6 +427,19 @@ bool platform_init() {
                                     SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (launcher_background() ? SDL_WINDOW_HIDDEN : 0));
         if (!s_window) { plog("sdl: no window (%s)\n", SDL_GetError()); return false; }
         if (!tb_set_app_icon(s_window)) plog("sdl: no window icon (%s)\n", SDL_GetError());
+        // a window larger than the screen's free area (a 1600 x 900 window on a 1440 x 900 laptop) gets smaller,
+        // in the same shape, with room for its title bar; the ini keeps the size asked for
+        SDL_Rect area;
+        if (SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(s_window), &area) && area.w > 0 && area.h > 64) {
+            const int w = g_settings.window_w, h = g_settings.window_h;
+            const double k = std::min({1.0, (double)area.w / w, (double)(area.h - 48) / h});
+            if (k < 1.0) {
+                const int fw = std::max(320, (int)(w * k)), fh = std::max(240, (int)(h * k));
+                SDL_SetWindowSize(s_window, fw, fh);
+                SDL_SetWindowPosition(s_window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+                plog("sdl: window %dx%d does not fit the screen (%dx%d free): %dx%d\n", w, h, area.w, area.h, fw, fh);
+            }
+        }
     } else {
         plog("hidden test run: no window, no sound\n");
     }

@@ -3,6 +3,7 @@
 #include "tbmap.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -489,6 +490,29 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
             if (hex) out.textures.emplace_back(h, f.second);
         }
     }
+    // the pictures' sizes, before any is read (PNG_MAX_SIDE, MAX_LEVEL_PIXELS)
+    u64 pixels = 0;
+    auto picture = [&](const std::vector<u8>& png, const std::string& name) {
+        u32 w = 0, h = 0;
+        if (!png_size(png.data(), png.size(), w, h)) { err = name + " is not a PNG"; return false; }
+        if (!w || !h || w > PNG_MAX_SIDE || h > PNG_MAX_SIDE) {
+            err = name + " is " + std::to_string(w) + " x " + std::to_string(h) + ": at most " + std::to_string(PNG_MAX_SIDE) +
+                  " on each side";
+            return false;
+        }
+        pixels += (u64)w * h;
+        if (pixels > MAX_LEVEL_PIXELS) {
+            err = "the level's pictures are too big together (at most " + std::to_string(MAX_LEVEL_PIXELS >> 20) + " million pixels)";
+            return false;
+        }
+        return true;
+    };
+    if (loading && !picture(*loading, "loading.png")) return false;
+    for (const auto& t : out.textures) {
+        char name[40];
+        snprintf(name, sizeof name, "textures/%016llx.png", (unsigned long long)t.first);
+        if (!picture(t.second, name)) return false;
+    }
     if (!manifest) { err = "no manifest.json"; return false; }
     Json m;
     JsonReader r{(const char*)manifest->data(), (const char*)manifest->data() + manifest->size()};
@@ -623,6 +647,14 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
     return true;
 }
 
+bool png_size(const u8* d, size_t n, u32& w, u32& h) {
+    static const u8 sig[8] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
+    if (n < 8 + 8 + 13 || memcmp(d, sig, 8) || memcmp(d + 12, "IHDR", 4)) return false;
+    w = be32(d + 16);
+    h = be32(d + 20);
+    return true;
+}
+
 bool png_read(const u8* d, size_t n, Image& img) {
     static const u8 sig[8] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
     if (n < 8 || memcmp(d, sig, 8)) return false;
@@ -642,7 +674,7 @@ bool png_read(const u8* d, size_t n, Image& img) {
         else if (!memcmp(t, "IEND", 4)) break;
         at += 12 + (size_t)len;
     }
-    if (!w || !h || w > 8192 || h > 8192 || inter) return false;
+    if (!w || !h || w > PNG_MAX_SIDE || h > PNG_MAX_SIDE || inter) return false;
     int channels;
     switch (type) {
     case 0: channels = 1; break;

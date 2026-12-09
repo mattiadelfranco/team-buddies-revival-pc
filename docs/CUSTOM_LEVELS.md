@@ -21,6 +21,10 @@ A zip file (stored or deflated) with:
 
 Other files are left alone (room for later: a preview, a loading picture).
 
+Pictures are at most **2048 × 2048** each (`PNG_MAX_SIDE`) and **16 million pixels** together (`MAX_LEVEL_PIXELS`):
+a PNG is small on disk and 4 bytes a pixel once read. The sizes come from the PNG headers before any picture is read;
+a package over either limit is not used (by the game, the launcher, or a player who got it from the host).
+
 ```json
 {
   "format": 1,
@@ -52,7 +56,8 @@ The **Editor** page runs the level editor (github.com/mattiadelfranco/teambuddie
 nothing to install (`launcher/app.cpp`, `ed_*`):
 
 1. The first Open downloads the editor's latest release for this system (`teambuddies-editor-<version>-<system>.zip`,
-   checked against its `SHA256SUMS.txt`; `editor_latest` / `editor_download` in `update.cpp` and
+   checked against its `SHA256SUMS.txt`, which must carry a valid `SHA256SUMS.txt.sig` by the editor's key
+   (`launcher/editor_key.inc`, made and used by `tools/sign_editor.sh`); `editor_latest` / `editor_download` in `update.cpp` and
    `linux/update_linux.cpp`): the editor and a Python of its own with numpy and Pillow, unpacked into `leveleditor/`
    next to the launcher (`editor/`, `python/`). A newer release shows an Update button.
 2. The game copies the disc's files the editor reads (`--editor-data <dir>`, `runtime/cdrom.cpp`: BUDDIES.DAT and the
@@ -111,7 +116,9 @@ the `maps` folder: players with different custom levels meet in the same rooms.
 The host picks a custom level in the launcher's waiting room (its Death Match, Capture ... lists show the custom
 levels after the game's maps). Before the start, every player that lacks it (same file, by its hash) gets it from the
 host (`P_PACKNEED` / `P_PACK`, chunks of 1 KB, through the server's relay when needed; the waiting room shows "Getting
-the host's map: N%") and keeps it in its `maps` folder. Start waits until everyone has it. During the session
+the host's map: N%") and keeps it in its `maps` folder as `<id>-<hash>.tbmap` (16 hex digits), so it never replaces a
+level of its own with that id; the file is written as `<name>.part` first and renamed once all of it is on disk. Of two
+levels with one id, the player's own is used. Start waits until everyone has it. During the session
 BATTLE SELECT offers that level alone, at file 48 and at the same sectors on every machine, so every game computes
 the same (`cd_session_pack`); after the session each machine has all its own levels again.
 

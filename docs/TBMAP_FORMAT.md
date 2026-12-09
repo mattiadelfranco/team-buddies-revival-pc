@@ -40,6 +40,10 @@ Nothing in a package runs as code: the game reads the level as one of its own, a
 - Whole file at most **32 MB** (`MAX_PACKAGE_BYTES`); one entry at most 32 MB unpacked, all entries together at most
   64 MB unpacked.
 - Every entry's CRC-32 is checked.
+- Pictures (`textures/*.png`, `loading.png`): at most **2048 × 2048** each (`PNG_MAX_SIDE`) and **16 million pixels**
+  together (`MAX_LEVEL_PIXELS`, four such pictures): a PNG is small on disk and 4 bytes a pixel once read. The sizes
+  are read from the PNG headers before any picture is; a package over either limit is not used (the game, the
+  launcher, and a level that came from the host).
 - The files may sit at the top of the archive or all inside one folder (a zip made from the package's folder):
   the folder that holds `manifest.json` is the package's top. Entries outside it are ignored.
 - Names are compared without regard to case (`MANIFEST.JSON`, `Level/`, `Textures/` are fine).
@@ -220,7 +224,9 @@ of the game changes. Online every player has the same package (its hash), so the
   level only if they are byte-identical. Pictures are part of the file, so they are part of the hash.
 - The host picks a custom level in the launcher's waiting room. Every player whose `maps/` lacks that hash asks the
   host for it (`P_PACKNEED`) and gets it in 1 KB chunks (`P_PACK`, through the match server's relay when needed); it
-  is saved as `maps/<id>.tbmap`. Start waits until every player has it.
+  is saved as `maps/<id>-<hash>.tbmap` (16 hex digits), so it never replaces a level of your own with that id; it is
+  written as `<name>.part` first and renamed once all of it is on disk. Of two levels with one id, your own is the one
+  BATTLE SELECT shows (the host's copy is then left out, and sent again if that host plays it). Start waits until every player has it.
 - During the session BATTLE SELECT offers that level alone, at file 48 and at the same sectors on every machine, so
   every game computes the same. Afterwards each machine has its own levels again.
 - The disc check that decides who can play together does not include `maps/`: players with different custom levels
