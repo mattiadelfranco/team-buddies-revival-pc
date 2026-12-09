@@ -1601,8 +1601,12 @@ static void online_tick() {
 static std::string s_rules_sent; // the "rules ..." line the game has, as s_pick_sent
 static unsigned long long s_rules_at;
 
+static std::string s_chat;       // the room's chat line being typed (printable ASCII; room_chat_box)
+static bool s_chat_on = true;    // keys go to it
 static void room_ended() {
     if (!s_room) return;
+    s_chat.clear();
+    s_chat_on = true;
     s_pick_sent.clear(); // a new room's game hears the choice again (the choice itself stays)
     s_rules_sent.clear();
     s_room = false;
@@ -1652,6 +1656,7 @@ static void solo_go() {
     if (!port) { snack(L"The solo room needs a local port, and none could be opened."); return; }
     s_room = true;
     s_rv = RoomView();
+    s_rv.solo = true; // no chat box before its first state line
     s_solo_cpus_sent.clear();
     s_page = 3;
     start({"--solo", "--background", "--control", std::to_string(port)}, false);
@@ -1984,28 +1989,28 @@ static void page_battle(Rc r, const RoomView& v) {
 
 // The room's chat: the last lines that fit (quick chat too), and a box to type in (focused while the room shows;
 // Enter or Send says it). Names as the room has them, in their seat's colour.
-static std::string s_chat;       // the line being typed (printable ASCII)
-static bool s_chat_on = true;    // keys go to it
 static const size_t kChatMost = 80;
+// the game passes chat on from the waiting room (its stages 3, 4 and 8) and between battles
+static bool chat_live(const RoomView& v) { return !v.solo && (v.stage == 3 || v.stage == 4 || v.stage == 8 || v.between); }
 static void chat_send() {
-    if (s_chat.empty()) return;
+    if (s_chat.empty() || !chat_live(s_rv)) return; // not now: the line stays in the box
     room_link_send(("chat " + s_chat).c_str());
     s_chat.clear();
 }
 static void room_chat_box(Rc r, const RoomView& v, const u32* team) {
     using namespace ui;
     fill(r, col::surface_high, 12);
-    const float ih = 36, lh = 20;
-    const Rc in = {r.x + 10, r.b() - ih - 10, r.w - 20 - 96, ih};
+    const float ih = 32, lh = 18;
+    const Rc in = {r.x + 8, r.b() - ih - 8, r.w - 16 - 96, ih};
     const auto& said = room_chat();
-    const int fit = std::max(0, (int)((in.y - 6 - (r.y + 8)) / lh));
+    const int fit = std::max(0, (int)((in.y - 4 - (r.y + 6)) / lh));
     if (said.empty())
-        text(L"Chat with the room: type here, Enter sends. The quick chat buttons say it too.", {r.x + 14, r.y + 8, r.w - 28, lh},
+        text(L"Chat with the room: type here, Enter sends. The quick chat buttons say it too.", {r.x + 14, r.y + 6, r.w - 28, lh},
              F_BODY_SMALL, col::on_surface_variant);
     const int first = std::max(0, (int)said.size() - fit);
     for (int i = first; i < (int)said.size(); i++) {
         const RoomChat& c = said[i];
-        const float y = r.y + 8 + (i - first) * lh;
+        const float y = r.y + 6 + (i - first) * lh;
         std::wstring who = c.player == v.me ? L"You" : !v.name[c.player].empty() ? plat::from_utf8(v.name[c.player])
                                                      : L"Player " + std::to_wstring(c.player + 1);
         who += L":";
@@ -2020,7 +2025,7 @@ static void room_chat_box(Rc r, const RoomView& v, const u32* team) {
     const bool typed = !s_chat.empty() || s_chat_on;
     text(typed ? plat::from_utf8(s_chat) + (s_chat_on ? L"|" : L"") : L"Say something", {in.x + 12, in.y, in.w - 24, in.h},
          F_BODY, typed ? col::on_surface : col::on_surface_variant);
-    if (button_tonal(ID_ONL_SEND, {in.r() + 8, in.y, 88, ih}, L"Send", 0, !s_chat.empty())) chat_send();
+    if (button_tonal(ID_ONL_SEND, {in.r() + 8, in.y, 88, ih}, L"Send", 0, !s_chat.empty() && chat_live(v))) chat_send();
 }
 
 static void page_room() {
