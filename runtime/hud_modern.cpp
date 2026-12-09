@@ -642,3 +642,94 @@ const FpsOverlay* hud_modern_menu_button(int ww, int wh, bool hot) {
     s_menu_ov.y = py0 + (int)vh - margin - left_h + 3 * k - 3 * k - s_menu_btn.h;
     return &s_menu_ov;
 }
+
+// ---------------------------------------------------------------- the BUILD box and the AUTO button (build_hud.cpp)
+// Just above the MENU button, in the same letters (half their size) on the same backdrop: "BUILD" and what the team
+// builds, then AUTO, lit green while free build is on. A click on BUILD opens the list of items above them. Yellow
+// under the pointer, like MENU.
+static Canvas s_build;
+static FpsOverlay s_build_ov;
+static BuildBoxView s_build_drawn;
+static int s_build_k = -1;
+
+// the font has no space: words drawn apart, SPACE font pixels between them
+static const int SPACE = 3;
+static int words_w(const std::string& s) {
+    int w = 0;
+    for (char c : s) w += c == ' ' ? SPACE : glyph(c) ? glyph(c)->w : 0;
+    return w;
+}
+static void words(Canvas& c, const std::string& s, int x, int y, int k, u32 colour) {
+    for (size_t a = 0; a < s.size();) {
+        size_t b = s.find(' ', a);
+        if (b == std::string::npos) b = s.size();
+        const std::string w = s.substr(a, b - a);
+        c.text(w, x, y, k, colour);
+        x += (text_w(w) + SPACE) * k;
+        a = b + 1;
+    }
+}
+
+static void backdrop(Canvas& c, int x0, int y0, int w, int h, int radius, int alpha) {
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const int dx = std::max({0, radius - x, x - (w - 1 - radius)}), dy = std::max({0, radius - y, y - (h - 1 - radius)});
+            if (dx * dx + dy * dy <= radius * radius) c.blend(x0 + x, y0 + y, premul(0, 0, 0, alpha));
+        }
+}
+
+const FpsOverlay* hud_modern_build_box(int ww, int wh, const BuildBoxView& v, BuildBoxRects& r) {
+    if (ww <= 0 || wh <= 0) return nullptr;
+    double vw, vh;
+    picture_size(ww, wh, 240, vw, vh);
+    const int px0 = (int)std::floor((ww - vw) / 2), py0 = (int)std::floor((wh - vh) / 2);
+    const int k = unit(vh), f = 2 * k, margin = 12 * k, pad = 4 * k, gap = 3 * k;
+    // the MENU button's place (hud_modern_menu_button)
+    const int menu_h = (PIXEL_CAP + 4) * f + 2 * pad - 2 * f, icon = 32 * k, left_h = 2 * icon + 2 * k * 2 + 2 * k;
+    const int menu_y = py0 + (int)vh - margin - left_h - menu_h, x0 = px0 + margin - 2 * k;
+    // a part: text height th, height bh (k-sized letters)
+    const int th = (PIXEL_CAP + 4) * k, bh = th + 2 * pad - 2 * k;
+    int label_w = 0;
+    for (int i = 0; i < BUILD_ROWS; i++) label_w = std::max(label_w, words_w(build_item_label(i)));
+    const int label_x = pad + (text_w("BUILD") + 2 * SPACE) * k;
+    const int box_w = label_x + (label_w + 4) * k + pad - 2 * k, auto_w = (text_w("AUTO") + 4) * k + 2 * pad;
+    const int list_w = (label_w + 4) * k + 2 * pad, row_h = bh, list_h = v.list ? BUILD_ROWS * row_h + 2 * k : 0;
+    const int W = std::max(box_w + gap + auto_w, list_w), H = list_h + (v.list ? gap : 0) + bh;
+    // in the canvas: the list on top (row 0, NONE, at its bottom, next to the box), the box and AUTO below
+    const int by = H - bh;
+    r.n = 2 + (v.list ? BUILD_ROWS : 0);
+    const int ox = x0, oy = menu_y - gap - H;
+    auto set = [&](int i, int x, int y, int w, int h) { r.x[i] = ox + x; r.y[i] = oy + y; r.w[i] = w; r.h[i] = h; };
+    set(0, 0, by, box_w, bh);
+    set(1, box_w + gap, by, auto_w, bh);
+    for (int i = 0; v.list && i < BUILD_ROWS; i++) set(2 + i, 0, list_h - k - (i + 1) * row_h, list_w, row_h);
+    if (!(k == s_build_k && v == s_build_drawn && s_build.w == W && s_build.h == H)) {
+        s_build_k = k;
+        s_build_drawn = v;
+        s_build.w = W;
+        s_build.h = H;
+        s_build.px.assign((size_t)W * H, 0);
+        const int radius = 6 * k;
+        const u32 YELLOW = 0xFFD84A, GREEN = 0x7CE35A, GREY = 0xB4B4BE;
+        backdrop(s_build, 0, by, box_w, bh, radius, v.hot == 0 || v.list ? 140 : 80);
+        s_build.text("BUILD", pad, by + pad - k, k, v.hot == 0 ? YELLOW : GREY);
+        words(s_build, build_item_label(v.row), label_x, by + pad - k, k, v.hot == 0 ? YELLOW : 0xFFFFFF);
+        backdrop(s_build, box_w + gap, by, auto_w, bh, radius, v.hot == 1 ? 140 : v.auto_on ? 120 : 80);
+        s_build.text("AUTO", box_w + gap + pad, by + pad - k, k, v.hot == 1 ? YELLOW : v.auto_on ? GREEN : GREY);
+        if (v.list) {
+            backdrop(s_build, 0, 0, list_w, list_h, radius, 140);
+            for (int i = 0; i < BUILD_ROWS; i++) {
+                const int y = list_h - k - (i + 1) * row_h;
+                if (i == v.row) s_build.fill(k, y, list_w - 2 * k, row_h, premul(255, 255, 255, 40));
+                words(s_build, build_item_label(i), pad, y + pad - k, k, v.hot == 2 + i ? YELLOW : i == v.row ? 0xFFFFFF : GREY);
+            }
+        }
+        s_build_ov.rgba = s_build.px.data();
+        s_build_ov.w = W;
+        s_build_ov.h = H;
+        s_build_ov.version++;
+    }
+    s_build_ov.x = ox;
+    s_build_ov.y = oy;
+    return &s_build_ov;
+}

@@ -71,4 +71,21 @@ const FpsOverlay* notice_overlay(int window_w, int window_h); // nullptr while t
 // other battles the game waits while it is open.
 void online_pause_input();                                       // every frame, before netplay_sync: the local pad
 const FpsOverlay* online_pause_overlay(int window_w, int window_h); // the menu, or the menu button; nullptr: neither
+bool online_pause_open();                                        // the menu is open
+bool hud_mouse(int& x, int& y, bool& left);                      // plat_mouse, or the test harness's TB_MOUSE
+
+// --- build_hud.cpp: the BUILD box and the AUTO button above the MENU button (the L2 build instructions, by mouse) ---
+void build_hud_input();                                          // every frame, after online_pause_input: the local pad
+const FpsOverlay* build_hud_overlay(int window_w, int window_h); // nullptr: not shown
+const char* build_item_label(int row);                           // the list's row 0-6 (0: NONE)
+// what hud_modern_build_box draws: the item's list row (-1 not known), AUTO lit, the list open, the part under the
+// pointer (-1 none, 0 the BUILD box, 1 AUTO, 2 + i the list's row i)
+struct BuildBoxView {
+    int row = -1, hot = -1;
+    bool auto_on = false, list = false;
+    bool operator==(const BuildBoxView& o) const { return row == o.row && hot == o.hot && auto_on == o.auto_on && list == o.list; }
+};
+const int BUILD_ROWS = 7;
+struct BuildBoxRects { int x[2 + BUILD_ROWS], y[2 + BUILD_ROWS], w[2 + BUILD_ROWS], h[2 + BUILD_ROWS]; int n = 0; }; // window pixels
+const FpsOverlay* hud_modern_build_box(int ww, int wh, const BuildBoxView& v, BuildBoxRects& r); // hud_modern.cpp
 int platform_input_frame();           // frames counted by the scripted test input (TB_INPUT)
