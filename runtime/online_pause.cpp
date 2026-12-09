@@ -9,7 +9,8 @@
 // or START, CIRCLE or TRIANGLE, closes it; LEAVE MATCH asks first, then leaves the session (netplay_leave): this
 // game restarts offline and the others play on (when the host leaves the session ends for everyone: the question
 // says so). Buttons still held when the menu closes reach the game only once
-// they were let go (the CROSS that picked CONTINUE is no jump).
+// they were let go (the CROSS that picked CONTINUE is no jump). The launcher's battle against the computer has the
+// same menu, so its battle goes on under it too; LEAVE BATTLE goes back to the launcher.
 #include "platform_common.h"
 #include "font5x7.h"
 #include "region.h"
@@ -24,12 +25,12 @@ namespace {
 const u32 BATTLE_STATE = ra(0x800BDF8Cu); // the battle's state: 1 running, 2 paused (also CONTROLLER REMOVED)
 
 // the menu, as the presenter's thread reads it: bit 0 open, bit 1 asking whether to leave, bit 2 this machine is
-// the host (its leaving ends the session for everyone), bits 4+ the row
+// the host (its leaving ends the session for everyone), bit 3 a solo battle, bits 4+ the row
 std::atomic<int> s_state{0};
 u16 s_prev;   // the local pad's buttons last frame
 u16 s_held;   // buttons down when the menu closed: kept from the game until let go
 
-enum { OPEN = 1, ASK = 2, HOST = 4 };
+enum { OPEN = 1, ASK = 2, HOST = 4, SOLO = 8 };
 int row_of(int st) { return st >> 4; }
 
 // layout in font pixels (the notices' chip, larger)
@@ -80,6 +81,8 @@ struct Page { const char* title; const char* sub; const char* rows[2]; };
 const Page k_menu = {"PAUSED", "THE MATCH GOES ON", {"CONTINUE", "LEAVE MATCH"}};
 const Page k_ask = {"LEAVE THE MATCH?", "THE OTHERS PLAY ON", {"NO", "YES"}};
 const Page k_ask_host = {"END THE MATCH?", "YOU HOST: IT ENDS FOR EVERYONE", {"NO", "YES"}};
+const Page k_menu_solo = {"PAUSED", "THE BATTLE GOES ON", {"CONTINUE", "LEAVE BATTLE"}};
+const Page k_ask_solo = {"LEAVE THE BATTLE?", "BACK TO THE LAUNCHER", {"NO", "YES"}};
 
 } // namespace
 
@@ -89,13 +92,21 @@ bool online_battle_running() {
            rec_loaded_overlays().find("GAME") != std::string::npos;
 }
 
+// the launcher's battle against the computer (launcher_link.cpp: --solo) runs: its pause is this menu too, so the
+// battle goes on under it as online (one player: no lockstep, so START is only kept from the game here)
+static bool solo_battle_running() {
+    return !netplay_active() && launcher_solo_battle() && mem_read32(BATTLE_STATE) == 1 &&
+           rec_loaded_overlays().find("GAME") != std::string::npos;
+}
+
 // every frame before netplay_sync: this machine's pad (g_pads[0]) goes through the menu
 void online_pause_input() {
     PadState& p = g_pads[0];
     const u16 now = p.buttons, edge = now & ~s_prev;
     s_prev = now;
     int st = s_state.load();
-    if (!online_battle_running()) {
+    const bool solo = solo_battle_running();
+    if (!online_battle_running() && !solo) {
         if (st) s_state = 0;
         s_held = 0;
         return;
@@ -103,10 +114,11 @@ void online_pause_input() {
     s_held &= now;
     if (!(st & OPEN)) {
         if (edge & PAD_START) {
-            s_state = OPEN;
+            s_state = OPEN | (solo ? SOLO : netplay_local_slot() == 0 ? HOST : 0);
             plog("online pause: menu open (the battle goes on)\n");
         } else {
             p.buttons &= ~(s_held | PAD_START);
+            if (solo) for (PadState& o : g_pads) o.buttons &= (u16)~PAD_START;
             return;
         }
     } else {
@@ -119,7 +131,11 @@ void online_pause_input() {
             else if (row == 0) { st = OPEN; row = 1; }        // NO
             else {                                            // YES
                 s_state = 0;
-                plog("online pause: leaving the match\n");
+                plog("online pause: leaving the %s\n", solo ? "battle" : "match");
+                if (solo) {
+                    platform_request_quit(); // as the launcher's own LEAVE: back to it
+                    return;
+                }
                 notice_show("You left the match");
                 netplay_leave();
                 return;
@@ -128,7 +144,7 @@ void online_pause_input() {
             if (ask && !(edge & PAD_START)) { st = OPEN; row = 1; } // back to the menu
             else st = 0;
         }
-        s_state = st ? (st & (OPEN | ASK)) | (netplay_local_slot() == 0 ? HOST : 0) | row << 4 : 0;
+        s_state = st ? (st & (OPEN | ASK)) | (solo ? SOLO : netplay_local_slot() == 0 ? HOST : 0) | row << 4 : 0;
         if (!st) {
             s_held = now;
             plog("online pause: menu closed\n");
@@ -145,7 +161,7 @@ const FpsOverlay* online_pause_overlay(int window_w, int window_h) {
     s_drawn = st;
     s_drawn_w = window_w;
     s_drawn_h = window_h;
-    const Page& pg = !(st & ASK) ? k_menu : st & HOST ? k_ask_host : k_ask;
+    const Page& pg = st & SOLO ? (st & ASK ? k_ask_solo : k_menu_solo) : !(st & ASK) ? k_menu : st & HOST ? k_ask_host : k_ask;
     int wide = std::max(text_w(pg.title), text_w(pg.sub));
     for (const char* r : pg.rows) wide = std::max(wide, text_w(r) + 2 * PAD_X);
     const int w = wide + 2 * PAD_X, h = 2 * PAD_Y + 2 * GLYPH_H + 3 + GAP + 2 * ROW_H;

@@ -298,6 +298,7 @@ void platform_hide_window();          // and goes away again (between battles: t
 void launcher_link_start(int argc, char** argv);
 bool launcher_background();
 void launcher_link_tick();            // every frame, game thread
+bool launcher_solo_battle();          // the launcher's battle against the computer is on (--solo)
 void launcher_link_input();           // every frame, before netplay_sync: the host's next battle in its own input
 void launcher_link_bye(const char* why); // a session ended: why, for the launcher to say when it shows again
 void platform_reshow(bool shot);      // the last picture again with the chips as they are now (a wait: no frame, no
