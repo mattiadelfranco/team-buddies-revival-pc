@@ -56,7 +56,8 @@ The **Editor** page runs the level editor (github.com/mattiadelfranco/teambuddie
 nothing to install (`launcher/app.cpp`, `ed_*`):
 
 The page offers two things, and never changes the game's own maps: **New map from a game map** (the map picker, the
-game's 20 BATTLE SELECT maps) and **Edit** on one of your custom maps (listed there and on the Maps page).
+game's 20 BATTLE SELECT maps, and the story's levels and the tutorial, which the editor makes Death Match maps
+without the story: `tb_tbmap.py --new`; their pictures are the editor's ground pictures) and **Edit** on one of your custom maps (listed there and on the Maps page).
 
 1. The first time the editor's latest release for this system is downloaded (`teambuddies-editor-<version>-<system>.zip`,
    checked against its `SHA256SUMS.txt`, which must carry a valid `SHA256SUMS.txt.sig` by the editor's key

@@ -1678,6 +1678,19 @@ static const struct { int map; const wchar_t* name; } kMapNames[] = {
     {35, L"Virtual Brutality"}, {36, L"A Nile-ation"}, {37, L"Chinese Burn"}, {45, L"That's Rubbish"},
     {38, L"The Running Lamb"}, {39, L"Radjy Goo Goo Choppa"}, {40, L"Hot Doggie"}, {41, L"Pork Scratchin'"},
     {46, L"Four Fords"}, {47, L"The 48th map"}};
+// the story's levels and the tutorial (the same numbering, entry 512 + n), which a new custom map can start from: the
+// level editor makes them battle maps (tb_tbmap.py --new). Their names as their files have them.
+static const struct { int map; const wchar_t* name; } kStoryNames[] = {
+    {1, L"That's Rubbish"}, {2, L"Bow Wow Kapow"}, {3, L"Piggy in the Middle"}, {4, L"Rong Bros"}, {5, L"Countryvile"},
+    {7, L"A Nile-ation"}, {9, L"Camel Strain"}, {10, L"Who'ra"}, {12, L"Camouflage Sabotage"}, {13, L"Nursery Crimes"},
+    {14, L"Ewe Fiend"}, {15, L"Sub Zero Hero"}, {16, L"Herdie Birdie"}, {18, L"Kill 'Em 'n' Scarpa"}, {19, L"Chinese Burn"},
+    {20, L"Return to Sender"}, {22, L"Mad Mechs"}, {23, L"Inflammable Cannibals"}, {24, L"Fumble in the Jungle"},
+    {26, L"In for a Pound"}, {27, L"On Yer Bike"}, {28, L"Gangstar"}, {29, L"Lava Palaver"}, {30, L"Bossa Nova"},
+    {32, L"Tutorial"}};
+static bool story_level(int m) {
+    for (const auto& n : kStoryNames) if (n.map == m) return true;
+    return false;
+}
 struct BattlePick { int type = 0, map = 0, limit = 1, toys = 0; };
 static BattlePick s_pick;
 static unsigned long long s_pick_at;
@@ -1685,6 +1698,7 @@ static unsigned long long s_pick_at;
 static std::wstring map_name(int m) {
     for (const auto& c : room_battles().custom) if (c.map == m) return plat::from_utf8(c.name);   // a custom level
     for (const auto& n : kMapNames) if (n.map == m) return n.name;
+    for (const auto& n : kStoryNames) if (n.map == m) return n.name;
     return L"Map " + std::to_wstring(m + 1);
 }
 // The game's menus count at most four players (with 5 or 6 the match takes them all, six.cpp), and Battle Hill's
@@ -1747,6 +1761,7 @@ static bool map_pictures(Rc r, const std::string& cover, const std::string& mini
 // it, with its own log (runtime/main.cpp).
 static bool s_pics_stale = true;
 static bool s_shooting;   // app_shots: the pictures earlier runs made, no game is run
+static std::wstring ed_data();   // the level editor's folder of the disc's levels (its ground pictures)
 static void pics_tick(const std::vector<std::string>& want) {
     if (s_pics_state == 1) return;
     if (s_pics_state == 2) {
@@ -1764,6 +1779,24 @@ static void pics_tick(const std::vector<std::string>& want) {
             tbmap::Image img;
             if (!tbmap::png_read(b.data(), b.size(), img)) continue;
             ui::Picture& p = s_pics[plat::to_utf8(f.substr(0, f.size() - 4))];
+            p.w = img.w;
+            p.h = img.h;
+            p.rgba = std::move(img.rgba);
+            p.serial++;
+        }
+        // the story's levels: the game makes no pictures of them; the level editor's view from above, once it has one
+        for (const auto& n : kStoryNames) {
+            const std::wstring f = ed_data() + plat::kSep + L"grounds" + plat::kSep + std::to_wstring(512 + n.map) + L".png";
+            FILE* fp = plat::open_file(f, "rb");
+            if (!fp) continue;
+            std::vector<unsigned char> b;
+            unsigned char buf[65536];
+            size_t got;
+            while ((got = fread(buf, 1, sizeof buf, fp)) > 0) b.insert(b.end(), buf, buf + got);
+            fclose(fp);
+            tbmap::Image img;
+            if (!tbmap::png_read(b.data(), b.size(), img)) continue;
+            ui::Picture& p = s_pics["map_" + std::to_string(n.map)];
             p.w = img.w;
             p.h = img.h;
             p.rgba = std::move(img.rgba);
@@ -1834,8 +1867,8 @@ static void picker_draw() {
     fill(p, col::surface_container, 20);
     text(L"Choose a map", {p.x + 28, p.y + 20, p.w - 120, 36}, F_TITLE_LARGE, col::on_surface);
     if (icon_button(ID_PICK_CLOSE, {p.r() - 60, p.y + 16, 44, 44}, ic::close) || in.escape) { s_picker = false; request_frame(); return; }
-    std::vector<int> game, custom;
-    for (int m : s_picker_maps) (m >= 48 ? custom : game).push_back(m);
+    std::vector<int> game, story, custom;
+    for (int m : s_picker_maps) (m >= 48 ? custom : story_level(m) ? story : game).push_back(m);
     std::vector<std::string> keys;
     for (int m : s_picker_maps) keys.push_back(map_key(m));
     pics_tick(keys);
@@ -1844,7 +1877,8 @@ static void picker_draw() {
     const int cols = std::max(1, (int)((view.w + gap) / (150 + gap)));   // tiles of about 150, filling the width
     const float tw = (view.w - (cols - 1) * gap) / cols, th = (tw - 16) * 0.75f + 48;
     const auto rows_of = [&](size_t n) { return (int)((n + cols - 1) / cols); };
-    const float total = 30 + rows_of(game.size()) * (th + gap) + (custom.empty() ? 0 : 40 + rows_of(custom.size()) * (th + gap));
+    const float total = 30 + rows_of(game.size()) * (th + gap) + (story.empty() ? 0 : 40 + rows_of(story.size()) * (th + gap)) +
+                        (custom.empty() ? 0 : 40 + rows_of(custom.size()) * (th + gap));
     if (hovered(view)) s_picker_scroll -= in.wheel * 60;
     s_picker_scroll = std::clamp(s_picker_scroll, 0.0f, std::max(0.0f, total - view.h));
     push_clip(view);
@@ -1863,7 +1897,8 @@ static void picker_draw() {
         }
         y += rows_of(maps.size()) * (th + gap) + 10;
     };
-    section(L"THE GAME'S MAPS", game);
+    section(story.empty() ? L"THE GAME'S MAPS" : L"BATTLE MAPS", game);
+    if (!story.empty()) section(L"STORY AND TUTORIAL  \u00B7  MADE A DEATH MATCH MAP, WITHOUT THE STORY", story);
     if (!custom.empty()) section(L"CUSTOM MAPS", custom);
     pop_clip();
 }
@@ -2282,6 +2317,7 @@ struct MapRow {
     bool ok = false;
     std::wstring err;         // why the game leaves it out
     std::wstring name, author, version, id, base, modes;
+    std::wstring made_from;   // the game's level it was made from (the base map's when it doesn't say)
     long long bytes = 0, level = 0;
     int pictures = 0;
 };
@@ -2329,6 +2365,7 @@ static MapRow map_row(const std::wstring& path, const std::wstring& file) {
     r.level = (long long)m.level.size();
     r.pictures = (int)m.textures.size();
     if (m.base >= 0) r.base = map_name(m.base);
+    r.made_from = m.made_from >= 0 ? map_name(m.made_from) : r.base;
     static const struct { unsigned bit; const wchar_t* name; } kModes[] = {{tbmap::DEATHMATCH, L"Death Match"},
         {tbmap::BOMBBALL, L"Bomb Ball"}, {tbmap::DOMINATION, L"Domination"}, {tbmap::CAPTURE, L"Capture"}};
     for (const auto& k : kModes)
@@ -2844,6 +2881,7 @@ static void page_editor() {
         if (button_filled(ID_ED_NEW, {in_card.x, by, ow, 40}, o, ver.empty() ? ic::download : ic::edit, !s_game)) {
             std::vector<int> maps;
             for (const auto& n : kMapNames) if (n.map <= 45) maps.push_back(n.map);
+            for (const auto& n : kStoryNames) maps.push_back(n.map);
             s_ed_new = -1;
             picker_open(maps, &s_ed_new);
         }
@@ -2877,7 +2915,7 @@ static void page_editor() {
         const std::wstring e = open ? L"Open" : L"Edit";
         const float ew = text_width(e, F_LABEL) + 18 + 8 + 48;
         text(m.name + (m.author.empty() ? L"" : L"  ·  " + m.author), {r.x + 20, r.y + 6, r.w - ew - 56, 24}, F_TITLE, col::on_surface);
-        text(L"Made from " + m.base, {r.x + 20, r.y + 30, r.w - ew - 56, 20}, F_BODY_SMALL, col::on_surface_variant);
+        text(L"Made from " + m.made_from, {r.x + 20, r.y + 30, r.w - ew - 56, 20}, F_BODY_SMALL, col::on_surface_variant);
         if (button_tonal(ID_ED_ROW + (int)i, {r.r() - ew - 12, r.y + (r.h - 40) / 2, ew, 40}, e, open ? ic::play : ic::edit, !s_game && !busy)) {
             if (open) { s_ed_open.clear(); ed_open_browser(); }
             else ed_edit_map(m);
