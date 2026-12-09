@@ -196,6 +196,7 @@ seconds.
   while free build is off; a click turns it on or off. Turning it on leaves nothing chosen and turning it off picks
   the first item, as the pad does. Pressing L2 yourself cancels the taps still to come. While the battle's menu is
   open the boxes are hidden and the game's own icon shows.
+- Over the buddy each player steers, everyone sees that player's nickname (your own in yellow).
 - START (or the MENU button above health and ammo) in a battle does not pause the game: it opens the menu only on
   your screen (CONTINUE, EFFECTS and MUSIC for your PC's sound, LEAVE MATCH) and the battle goes on for everyone,
   your buddies standing still until you close it. The game's own options (camera, controls, its sound levels) are
