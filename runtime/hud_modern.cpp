@@ -158,16 +158,26 @@ static bool same(const Piece& a, const Piece& b) {
 
 static void pods_frame();
 
+// A frame shown may hold only part of the game's HUD: when the game's frame takes longer, the picture is shown while
+// the HUD is still being drawn, and its other groups come with the next one. So the battle HUD, its pieces and the
+// pods stay as they were until they have been missing for a few frames in a row; else for one frame the HUD would be
+// drawn at its 4:3 places and full size (no hud_battle: no margins, no hud_scale) or a piece would blink.
+static const int HOLD_FRAMES = 8;
+
 void hud_modern_frame() {
-    s_battle = s_battle_next;
+    static int battle_miss;
+    if (s_battle_next) { s_battle = true; battle_miss = 0; }
+    else if (++battle_miss > HOLD_FRAMES) s_battle = false;
     s_battle_next = false;
     pods_frame();
+    static int miss[P_COUNT];
     for (int i = 0; i < P_COUNT; i++) {
+        if (!s_next[i].on && s_shown[i].on && ++miss[i] <= HOLD_FRAMES) continue; // missing: kept for now
+        if (s_next[i].on) miss[i] = 0;
         if (!same(s_next[i], s_shown[i])) { s_shown[i] = s_next[i]; s_changed = true; }
         s_next[i].on = false;
     }
 }
-
 // ---------------------------------------------------------------- pixel art
 // 32 x 32, Habbo-like: the shape's region map, a 1-pixel dark outline (also between two parts), a lit band top left,
 // a shaded band bottom right, a few highlight pixels, a hard shadow 2 pixels down-right
@@ -569,6 +579,9 @@ u16 texel(const GpuDrawState& ds, int u, int v) {
 } // namespace
 
 static void pods_frame() {
+    static int miss;
+    if (!s_pods_next.on && s_pods_shown.on && ++miss <= HOLD_FRAMES) return; // missing this frame: kept for now
+    if (s_pods_next.on) miss = 0;
     const bool same = s_pods_next.on == s_pods_shown.on && s_pods_next.w == s_pods_shown.w && s_pods_next.h == s_pods_shown.h &&
                       s_pods_next.px == s_pods_shown.px && s_pods_next.vram_h == s_pods_shown.vram_h;
     if (!same) { s_pods_shown = s_pods_next; s_pods_changed = true; }
