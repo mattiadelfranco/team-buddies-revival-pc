@@ -90,8 +90,8 @@ Keyboard and mouse (player 1), by default (*Modern* keys):
 | Switch buddy | △ | Q | wheel |
 | Action, taunt (multiplayer) | ○ | E | |
 | Give orders | L1 | R | middle button |
-| Build | L2 | B | |
-| Binoculars | R2 | V | |
+| Build: tap = what to build, hold = the team builds by itself | L2 | B | back side button |
+| Binoculars | R2 | V | forward side button |
 | Rotate the view | Select | C | |
 | Pause | Start | Esc, Enter | |
 | Fast-forward (held, offline) | | Tab | |

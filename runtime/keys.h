@@ -124,8 +124,8 @@ inline const PadInfo& pad_info(int p) {
 inline void bind_keys_preset(int (&keys)[BA_COUNT][BIND_KEYS], bool classic) {
     static const char* const modern[BA_COUNT][BIND_KEYS] = {
         {"W", "Up"}, {"S", "Down"}, {"A", "Left"}, {"D", "Right"}, {"Space", nullptr}, {"E", nullptr},
-        {"F", "Mouse Left"}, {"Q", "Wheel"}, {"R", "Mouse Middle"}, {"Left Shift", "Mouse Right"}, {"B", nullptr},
-        {"V", nullptr}, {"Escape", "Enter"}, {"C", nullptr}, {nullptr, nullptr}, {nullptr, nullptr}, {"Tab", nullptr}};
+        {"F", "Mouse Left"}, {"Q", "Wheel"}, {"R", "Mouse Middle"}, {"Left Shift", "Mouse Right"}, {"B", "Mouse 4"},
+        {"V", "Mouse 5"}, {"Escape", "Enter"}, {"C", nullptr}, {nullptr, nullptr}, {nullptr, nullptr}, {"Tab", nullptr}};
     static const char* const old[BA_COUNT][BIND_KEYS] = {
         {"Up", nullptr}, {"Down", nullptr}, {"Left", nullptr}, {"Right", nullptr}, {"Z", nullptr}, {"X", nullptr},
         {"A", nullptr}, {"S", nullptr}, {"Q", nullptr}, {"W", nullptr}, {"E", nullptr}, {"R", nullptr},
