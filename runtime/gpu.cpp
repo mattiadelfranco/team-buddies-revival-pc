@@ -303,12 +303,22 @@ static void w2_anchor(const W2Group& gr, float left, float w, float top, float h
     pivoty = midy - top < h / 3 ? top : midy - top > h * 2 / 3 ? top + h : top + h / 2;
 }
 
+// In a battle the HUD sits at the edges: every piece of it reaches into the outer fifth of the drawing area (radar,
+// pod, health and ammo, timer, the radar's marks). A group that does not is a marker the game draws over the battle
+// at a unit's place after the world (the target ring of R1, an arrow over a buddy): it is the world's, narrowed about
+// its own middle, and hud_scale and the HUD's margins do not move it off its unit.
+static bool w2_marker(const W2Group& gr, float left, float w, float top, float h) {
+    if (!hud_battle()) return false;
+    return gr.x0 >= left + w / 5 && gr.x1 + 1 <= left + w * 4 / 5 && gr.y0 >= top + h / 5 && gr.y1 + 1 <= top + h * 4 / 5;
+}
+
 static void w2_corners(float left, float w, float top, float h, float kx, float ky) {
     s_w2_corners.clear();
     float mx, my;
     if (!hud_modern_on() || !hud_battle() || !hud_modern_margin((int)w, (int)h, mx, my)) return;
     for (const W2Group& gr : s_w2g) {
         if ((gr.x1 - gr.x0 + 1) * 5 >= w * 3) continue; // wide: drawn as it is
+        if (w2_marker(gr, left, w, top, h)) continue;   // over a unit: not the HUD
         float px, py;
         w2_anchor(gr, left, w, top, h, px, py);
         const int area = (gr.x1 - gr.x0 + 1) * (gr.y1 - gr.y0 + 1);
@@ -418,18 +428,43 @@ static void w2_emit_disc(const GpuDrawState& ds0) {
     }
 }
 
+// a HUD primitive's screen box and the corner of its texels
+static void w2_box(const W2Prim& p, float& x0, float& y0, float& x1, float& y1, int& u0, int& v0) {
+    if (p.kind == W2_RECT) {
+        x0 = (float)p.v[0].x; y0 = (float)p.v[0].y; x1 = x0 + p.w; y1 = y0 + p.h;
+        u0 = p.v[0].u; v0 = p.v[0].v;
+        return;
+    }
+    x0 = y0 = 1e9f; x1 = y1 = -1e9f; u0 = v0 = 255;
+    for (int k = 0; k < p.n; k++) {
+        x0 = std::min(x0, (float)p.v[k].x); x1 = std::max(x1, (float)p.v[k].x + 1);
+        y0 = std::min(y0, (float)p.v[k].y); y1 = std::max(y1, (float)p.v[k].y + 1);
+        u0 = std::min<int>(u0, p.v[k].u); v0 = std::min<int>(v0, p.v[k].v);
+    }
+}
+
+// the game's build icon, left of the pods (build_hud.cpp's boxes stand in for it while they are shown)
+static bool w2_build_icon(const W2Prim& p) {
+    if (!(p.flags & PF_TEXTURED)) return false;
+    float x0, y0, x1, y1;
+    int u0, v0;
+    w2_box(p, x0, y0, x1, y1, u0, v0);
+    return build_hud_game_icon(p.ds.texpage, p.ds.clut, u0, v0);
+}
+
 // draws what is held: in the world (narrowed about each group's middle) or the HUD (anchored to an edge or the middle)
-static void w2_flush(bool world) {
+static void w2_flush(bool in_world) {
     if (s_w2.empty()) return;
     // hud_scale: the battle HUD only (menus over a 3D scene, like the park map's frame, keep their shape)
     const float k = w2_narrow(), hs = hud_battle() ? std::clamp(g_settings.hud_scale, 50, 100) / 100.f : 1.f;
     const GpuDrawState& a = s_w2[0].ds; // one drawing area for all of them
     const float left = a.clip_x1, w = (float)(a.clip_x2 - a.clip_x1 + 1);
     const float top = a.clip_y1, h = (float)(a.clip_y2 - a.clip_y1 + 1);
-    if (!world) w2_corners(left, w, top, h, k * hs, hs);
+    if (!in_world) w2_corners(left, w, top, h, k * hs, hs);
     for (size_t g = 0; g < s_w2g.size(); g++) {
         const W2Group& gr = s_w2g[g];
         const size_t end = g + 1 < s_w2g.size() ? s_w2g[g + 1].first : s_w2.size();
+        const bool world = in_world || w2_marker(gr, left, w, top, h); // the world's: drawn on in it, or over a unit
         const float mid = (gr.x0 + gr.x1 + 1) * 0.5f, midy = (gr.y0 + gr.y1 + 1) * 0.5f;
         const float pivot = world ? mid : mid - left < w / 3 ? left : mid - left > w * 2 / 3 ? left + w : left + w / 2;
         // hud_scale: the HUD smaller, towards the top or bottom edge it is near (or the middle)
@@ -468,8 +503,25 @@ static void w2_flush(bool world) {
         float cx = pivot, cy = pivoty;
         if (!world && !wide) w2_corner_pivots(pivot, pivoty, kx, hs, cx, cy);
         const bool disc = !world && !wide && hud_modern_on() && w2_radar_disc(gr.first, end);
+        // the pods at the top right: the game's build icon there is left out, and build_hud.cpp hears where it was
+        // drawn and where the rest begins, as moved here (its boxes go there)
+        bool icon = false;
+        if (!world && !wide && pivot == left + w && pivoty == top) {
+            float rx0 = 1e9f, ry0 = 1e9f, iy0 = 1e9f, iy1 = -1e9f;
+            for (size_t i = gr.first; i < end; i++) {
+                float x0, y0, x1, y1;
+                int u0, v0;
+                w2_box(s_w2[i], x0, y0, x1, y1, u0, v0);
+                if (w2_build_icon(s_w2[i])) { icon = true; iy0 = std::min(iy0, y0); iy1 = std::max(iy1, y1); }
+                else { rx0 = std::min(rx0, x0); ry0 = std::min(ry0, y0); }
+            }
+            if (!icon) { iy0 = ry0 - 5; iy1 = ry0 + 11; } // no icon (nothing built): where the game puts it, by the pods' top
+            if (rx0 < 1e9f)
+                build_hud_anchor((cx + (rx0 - cx) * kx - left) / w, (cy + (iy0 - cy) * hs - top) / h, (cy + (iy1 - cy) * hs - top) / h);
+        }
         for (size_t i = gr.first; i < end; i++) {
             W2Prim& p = s_w2[i];
+            if (icon && w2_build_icon(p)) continue;
             if (!wide) {
                 p.ds.w2k = world ? k : kx;
                 p.ds.w2c = world ? pivot : cx;

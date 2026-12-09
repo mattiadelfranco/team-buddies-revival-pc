@@ -298,6 +298,7 @@ void platform_hide_window();          // and goes away again (between battles: t
 void launcher_link_start(int argc, char** argv);
 bool launcher_background();
 void launcher_link_tick();            // every frame, game thread
+bool launcher_solo_battle();          // the launcher's battle against the computer is on (--solo)
 void launcher_link_input();           // every frame, before netplay_sync: the host's next battle in its own input
 void launcher_link_bye(const char* why); // a session ended: why, for the launcher to say when it shows again
 void platform_reshow(bool shot);      // the last picture again with the chips as they are now (a wait: no frame, no
@@ -325,6 +326,10 @@ bool hud_modern_on();
 // timer, now drawn by hud_modern.cpp (the caller leaves its primitives out); with hud_style = original it only notes
 // that the battle HUD is there (hud_battle)
 bool hud_modern_take(const HudPrim* p, int n, int area_x, int area_y, int area_w, int area_h, int display_w);
+// build_hud.cpp: a HUD primitive textured there is the game's build icon (left of the pods, top right), which the
+// build boxes replace while they are shown (gpu.cpp leaves it out); where it was drawn, fractions of the picture
+bool build_hud_game_icon(u16 texpage, u16 clut, int u0, int v0);
+void build_hud_anchor(float x0, float y0, float y1);
 // the margin the modern HUD keeps from the picture's edges, in VRAM pixels of a drawing area w x h (false: none yet);
 // gpu.cpp moves the game's other HUD pieces (the radar, the buddies' pods) to it
 bool hud_modern_margin(int area_w, int area_h, float& mx, float& my);
@@ -460,6 +465,7 @@ struct NetPlayers {
 NetPlayers netplay_players();
 bool netplay_rushing();       // a frame run to catch up with the input referee: unpaced
 double netplay_ref_hz();      // the input referee's clock in Hz (its tick), 0 without one: online pacing
+bool online_battle_running(); // online_pause.cpp: an online battle runs (from the game's state: alike everywhere)
 bool netplay_warping();       // a session's first frames: run unseen, unpaced and silent up to BATTLE SELECT
 void netplay_log_stats();     // log_level 2, with the speed line: the waits for the other players' inputs
 void netplay_machine_reset(); // during the soft reset: a session starting gets its settings, cards and inputs

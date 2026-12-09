@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- Online: every player's nickname over the buddy they steer, for everyone to see (your own in yellow).
 - Modern HUD (optional): health above ammo bottom left and the timer on top, crisp pixel art; the launcher asks once.
 - HUD size setting: the battle HUD shrinks towards its corners.
 - Pixel font for the game's letters (optional, Pixel Operator, CC0).
@@ -19,6 +20,9 @@
 - Levels can place up to 24 humans and mechs and 64 units.
 - Quick battle against the computer, started from the launcher.
 - Level editor page: a new custom map from one of the game's maps (the story's levels and the tutorial too, made Death Match maps), or Edit on one of yours; the game's maps are never changed.
+- Linux package with no game in it (tools/package_linux_kit.sh): drag your .cue onto the launcher and it installs
+  what the build needs and makes the game from your disc, with a progress bar.
+- Custom levels can bring their own battle music: a music.mp3 in the .tbmap plays in place of the game's track.
 - Solo room against the computer, and a map picker with a picture of every map.
 - Custom levels, format 2: their own battles, rules, unit stats, crates, music and loading picture.
 - Map covers in the launcher.
@@ -27,8 +31,21 @@
 - Editor page in the launcher: downloads the signed level editor, runs it in the browser, Edit on custom levels.
 - Online on the European disc: each player sees the game's text in their own language (pixel font).
 - Online: chat in the launcher's waiting room, with the quick chat in the same log; typed lines also show in the game (PROTO 26).
+- Build instructions by mouse: two boxes at the top right, in place of the game's build icon left of your team's pods.
+  One shows the game's picture of what your team builds (a crate when nothing); a click opens a row of every
+  picture, and picking one taps L2 for you until the team builds it. The other is the game's free build globe,
+  dimmed under a "no" sign while free build is off; a click turns it on or off. The pictures are the map's own, read
+  from the game while it runs. Your own L2 still works and cancels what is queued. Online it is your own L2 input,
+  like the pad's. The MENU button is smaller. A mouse click on MENU or on the boxes presses no pad button (it is no shot).
 
 ### Changed
+- The battle's menu is new, in every battle, and takes the place of the game's own pause menu: START or the MENU
+  button above health and ammo opens it, and it works with the mouse too (point, click, drag the sliders). Offline it
+  holds everything the game's menu had (camera, autoswitch, effects, music and speech levels, control type,
+  vibration, EXIT GAME) and the game waits while it is open; online it holds this PC's music and effects levels
+  (`music_volume`, `effects_volume`) and LEAVE MATCH, and the match goes on (see below).
+- Online: START in a battle opens a pause menu on your screen only; the battle goes on for the others (it used to pause
+  everyone). The launcher's battle against the computer has the same menu, and goes on under it. Online protocol 27: every player needs this version.
 - Online: the match server is no longer the input referee by default (it dropped players about 300 ms away); the host can turn it on in the waiting room (online_referee).
 - A new install opens in 16:9 with a 1600 × 900 window; existing settings stay as they are.
 - The game opens straight at the main menu, without the logos and intro movies.
@@ -43,6 +60,7 @@
 - The other European disc (SCES-01923, English/French/German), experimental, also built from source.
 
 ### Fixed
+- Markers the game draws over a unit after the world (the R1 target ring) stay on their unit with a HUD size below 100%.
 - Saving no longer stutters the game, and a save finished right before quitting is kept.
 - Reverb no longer reads the wrong spot in sound memory with some room sizes.
 
