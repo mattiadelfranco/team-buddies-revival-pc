@@ -169,8 +169,10 @@ seconds.
 - Battle Hill with 3 or more teams has its bases further apart than the original, which was made for 2.
   With 2 teams it is the original map.
 - Four Fords and The Great Flood can be played by 2 to 6 players.
-- START in a battle does not pause the game: it opens the pause menu only on your screen (CONTINUE, MUSIC, EFFECTS,
-  LEAVE MATCH) and the battle goes on for everyone, your buddies standing still until you close it. Leaving lets the others play on;
+- START (or the MENU button above health and ammo) in a battle does not pause the game: it opens the menu only on
+  your screen (CONTINUE, EFFECTS and MUSIC for your PC's sound, LEAVE MATCH) and the battle goes on for everyone,
+  your buddies standing still until you close it. The game's own options (camera, controls, its sound levels) are
+  the match's, so they are set offline. Leaving lets the others play on;
   the host's leaving ends the match for everyone. The battle against the computer started from the launcher has the
   same menu (LEAVE BATTLE goes back to the launcher).
 - Each PC shows only its own player, full screen. The radar map is round and turns red while your base is under

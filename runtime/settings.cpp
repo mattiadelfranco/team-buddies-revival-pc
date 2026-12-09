@@ -265,7 +265,7 @@ bool settings_save(const std::string& path) {
         f << "cpu_cycles_per_instruction = " << s.cpu_cpi << "\n";
         f << "; volume in percent, 0-200: above 100 is louder than the original\n";
         f << "volume = " << s.volume << "\n";
-        f << "; the music and the sound effects, in percent of volume, 0-100 (also in the battle's pause menu)\n";
+        f << "; online: the music and the sound effects, in percent of volume, 0-100 (also in the battle's menu)\n";
         f << "music_volume = " << s.music_volume << "\n";
         f << "effects_volume = " << s.effects_volume << "\n";
         f << "; smoother sound: cubic interpolation of the game's samples (what you hear only; the game runs the same)\n";

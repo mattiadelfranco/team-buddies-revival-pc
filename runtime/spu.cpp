@@ -252,7 +252,9 @@ void spu_tick(int samples) {
     u32 non = R(0x194) | ((u32)R(0x196) << 16);
     u32 eon = R(0x198) | ((u32)R(0x19A) << 16);
     const bool smooth = g_settings.smooth_sound;
-    const int fx = g_settings.effects_volume, music = g_settings.music_volume;
+    // online the game's own levels are the match's: each player's are these (the battle's menu, online_pause.cpp)
+    const bool own = netplay_active();
+    const int fx = own ? g_settings.effects_volume : 100, music = own ? g_settings.music_volume : 100;
     for (int n = 0; n < samples; n++) {
         // noise generator
         int nshift = (cnt >> 10) & 0xF, nstep = ((cnt >> 8) & 3) + 4;

@@ -428,41 +428,28 @@ static void w2_emit_disc(const GpuDrawState& ds0) {
     }
 }
 
-// The game's pause menu (CONTINUE, CAMERA, OPTIONS and its pages: the sound levels' sliders, ...) is a dark see-through
-// panel across the middle with its rows over it. Its pieces reach the outer fifths like the HUD's, so they were taken
-// for HUD: moved to the corners with hud_scale and the margins, the labels left and the sliders right of a stretched
-// panel. Once such a panel is drawn in a paused battle, the rest of the frame's 2D is the menu: the panel and all on
-// it narrowed alike about the middle (the 4:3 picture's shape), no corner moves, no hud_scale.
-static bool s_w2_menu; // this frame (w2_vblank clears it)
-static bool w2_menu_panel(const W2Prim& p, int aw) {
-    return p.kind == W2_RECT && !(p.flags & PF_TEXTURED) && (p.flags & PF_SEMI) && p.w * 5 >= aw * 3 &&
-           p.w < aw - 16 && hud_battle() && battle_paused();
-}
-
 // draws what is held: in the world (narrowed about each group's middle) or the HUD (anchored to an edge or the middle)
 static void w2_flush(bool in_world) {
     if (s_w2.empty()) return;
     // hud_scale: the battle HUD only (menus over a 3D scene, like the park map's frame, keep their shape)
-    const bool menu = s_w2_menu && !in_world; // the game's pause menu: one shape, about the middle
-    const float k = w2_narrow(), hs = hud_battle() && !menu ? std::clamp(g_settings.hud_scale, 50, 100) / 100.f : 1.f;
+    const float k = w2_narrow(), hs = hud_battle() ? std::clamp(g_settings.hud_scale, 50, 100) / 100.f : 1.f;
     const GpuDrawState& a = s_w2[0].ds; // one drawing area for all of them
     const float left = a.clip_x1, w = (float)(a.clip_x2 - a.clip_x1 + 1);
     const float top = a.clip_y1, h = (float)(a.clip_y2 - a.clip_y1 + 1);
-    if (!in_world && !menu) w2_corners(left, w, top, h, k * hs, hs);
+    if (!in_world) w2_corners(left, w, top, h, k * hs, hs);
     for (size_t g = 0; g < s_w2g.size(); g++) {
         const W2Group& gr = s_w2g[g];
         const size_t end = g + 1 < s_w2g.size() ? s_w2g[g + 1].first : s_w2.size();
-        const bool world = in_world || (!menu && w2_marker(gr, left, w, top, h)); // drawn on in it, or over a unit
+        const bool world = in_world || w2_marker(gr, left, w, top, h); // the world's: drawn on in it, or over a unit
         const float mid = (gr.x0 + gr.x1 + 1) * 0.5f, midy = (gr.y0 + gr.y1 + 1) * 0.5f;
-        const float pivot = world ? mid : menu ? left + w / 2 : mid - left < w / 3 ? left : mid - left > w * 2 / 3 ? left + w : left + w / 2;
+        const float pivot = world ? mid : mid - left < w / 3 ? left : mid - left > w * 2 / 3 ? left + w : left + w / 2;
         // hud_scale: the HUD smaller, towards the top or bottom edge it is near (or the middle)
         const float pivoty = midy - top < h / 3 ? top : midy - top > h * 2 / 3 ? top + h : top + h / 2;
-        // pieces of a background or a bar across: as they are (the menu's: narrowed with the rest of it)
-        const bool wide = !menu && (gr.x1 - gr.x0 + 1) * 5 >= w * 3;
+        const bool wide = (gr.x1 - gr.x0 + 1) * 5 >= w * 3; // pieces of a background or a bar across: as they are
         if (gpu_tracing())
             plog("  w2 %s %d: %d,%d-%d,%d anchor %.0f,%.0f\n", wide ? "wide" : world ? "world" : "hud", (int)(end - gr.first), gr.x0,
                  gr.y0, gr.x1, gr.y1, pivot, pivoty);
-        if (!world && !wide && !menu) { // health, ammo and timer: drawn by hud_modern.cpp (hud_style = modern), or noted
+        if (!world && !wide) { // health, ammo and timer: drawn by hud_modern.cpp (hud_style = modern), or noted
             std::vector<HudPrim> hp;
             for (size_t i = gr.first; i < end; i++) {
                 const W2Prim& p = s_w2[i];
@@ -490,8 +477,8 @@ static void w2_flush(bool in_world) {
         // there (w2_corners: every group of that corner moved alike)
         const float kx = k * hs;
         float cx = pivot, cy = pivoty;
-        if (!world && !wide && !menu) w2_corner_pivots(pivot, pivoty, kx, hs, cx, cy);
-        const bool disc = !world && !wide && !menu && hud_modern_on() && w2_radar_disc(gr.first, end);
+        if (!world && !wide) w2_corner_pivots(pivot, pivoty, kx, hs, cx, cy);
+        const bool disc = !world && !wide && hud_modern_on() && w2_radar_disc(gr.first, end);
         for (size_t i = gr.first; i < end; i++) {
             W2Prim& p = s_w2[i];
             if (!wide) {
@@ -540,14 +527,6 @@ static void w2_submit(const W2Prim& p) {
                       ds.clip_y1 == s_w2[0].ds.clip_y1 && ds.clip_y2 == s_w2[0].ds.clip_y2;
     if (!live || world || (x1 - x0 + 1) * 5 >= aw * 3) {
         w2_flush(world && same); // the world drawing on in the same area: what was held is in it
-        if (live && !world && (s_w2_menu || w2_menu_panel(p, aw))) { // the game's pause menu (from its panel on): one shape
-            W2Prim m = p;
-            s_w2_menu = true;
-            m.ds.w2k = w2_narrow();
-            m.ds.w2c = ds.clip_x1 + aw * 0.5f;
-            w2_emit(m);
-            return;
-        }
         w2_emit(p);
         return;
     }
@@ -570,7 +549,6 @@ static void w2_submit(const W2Prim& p) {
 static void w2_vblank() {
     text_flush();
     w2_flush();
-    s_w2_menu = false;
     const bool on = g_settings.widescreen_2d && (w2_hack() || g_settings.hud_scale < 100 || hud_modern_on());
     if (on != g_wide2d) {
         g_wide2d = on;
