@@ -11,6 +11,7 @@
 #include <chrono>
 #include <deque>
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <mutex>
 #include <stdexcept>
@@ -691,6 +692,16 @@ static void cd_packs() {
     const std::string dir = maps_dir();
     std::vector<std::string> files = tbmap::list(dir);
     if (files.empty()) return;
+    // levels that came from a host (<id>-<16 hex digits>.tbmap, cd_session_pack) after this machine's own: of two with
+    // one id, its own is the one kept
+    auto from_host = [](const std::string& path) {
+        const size_t n = path.size();
+        if (n < 23 || path.compare(n - 6, 6, ".tbmap") || path[n - 23] != '-') return false;
+        for (size_t i = n - 22; i < n - 6; i++)
+            if (!isxdigit((unsigned char)path[i])) return false;
+        return true;
+    };
+    std::stable_partition(files.begin(), files.end(), [&](const std::string& f) { return !from_host(f); });
     if (!strcmp(game_code(), "SCES-01923")) {   // its address of the game's DAT index is not known yet (region_sces01923.inc)
         plog("cd: custom levels are not supported on this disc yet: %zu left out\n", files.size());
         return;
@@ -904,7 +915,8 @@ bool cd_pack_file(u64 hash, std::vector<u8>& out) {
 }
 // at the machine reset that starts (hash: the session's level, 0 none; got: its file when it came from the host) or
 // ends (end) an online session: BATTLE SELECT offers that level alone, or every package again. A level from the
-// host is kept in maps/ as <id>.tbmap.
+// host is kept in maps/ as <id>-<hash>.tbmap (the hash: of the whole file, tbmap::fnv), so it never takes the place
+// of this machine's own level of that id, written as <name>.part first and renamed once it is all on disk.
 void cd_session_pack(u64 hash, std::vector<u8>&& got, bool end) {
     s_pack_pick = 0;   // the machine starts again: its RAM (the game's index) is new, nothing to put back
     texpack::set_level({});
@@ -914,8 +926,19 @@ void cd_session_pack(u64 hash, std::vector<u8>&& got, bool end) {
         const std::string dir = maps_dir();
         if (tbmap::parse(got, dir + PATH_SEP + "(from the host)", p.map, err)) {
             make_dirs(dir);
-            p.map.file = dir + PATH_SEP + p.map.id + ".tbmap";
-            if (FILE* f = fopen(p.map.file.c_str(), "wb")) { fwrite(got.data(), 1, got.size(), f); fclose(f); }
+            char tail[24];
+            snprintf(tail, sizeof tail, "-%016llx.tbmap", (unsigned long long)hash);
+            p.map.file = dir + PATH_SEP + p.map.id + tail;
+            const std::string part = p.map.file + ".part";
+            bool saved = false;
+            if (FILE* f = fopen(part.c_str(), "wb")) {
+                saved = fwrite(got.data(), 1, got.size(), f) == got.size();
+                saved = fclose(f) == 0 && saved;
+            }
+            if (!saved || !file_move(part, p.map.file, MOVE_DURABLE)) {
+                file_delete(part);
+                plog("cd: the host's custom level could not be kept in %s (it is used for this session)\n", dir.c_str());
+            }
             u32 lba = s_pack_lba;
             for (const Pack& q : s_packs) lba = std::max(lba, q.lba + q.sectors);
             if (!lba) {   // the first package of this machine: the sectors past the disc and their header

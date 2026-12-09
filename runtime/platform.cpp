@@ -155,7 +155,7 @@ static bool s_show_exact; // the picture is already at its size in the window: s
 static ID3D11PixelShader* s_ps_overlay;   // the chips over the picture
 static ID3D11BlendState* s_blend_premul;
 struct OverlayTex { ID3D11Texture2D* tex; ID3D11ShaderResourceView* srv; int w, h; unsigned version; };
-static OverlayTex s_ov[3];                // the FPS counter, the notices, the ping
+static OverlayTex s_ov[6];                // the modern HUD (3), the FPS counter, the notices, the ping
 const char* present_backend() { return "DX11"; }
 // The FPS counter's GPU time: two timestamp queries around everything drawn between two presents, read back a
 // few frames later without waiting for the GPU. -1 until a frame was read (or the driver has no such queries).
@@ -599,9 +599,12 @@ bool d3d_show(ID3D11ShaderResourceView* srv, float u0, float v0, float u1, float
         ID3D11ShaderResourceView* none = nullptr;
         s_ctx->PSSetShaderResources(0, 1, &none);
     }
-    draw_overlay(fps_overlay(wh), s_ov[0]);
-    draw_overlay(notice_overlay(ww, wh), s_ov[1]);
-    draw_overlay(ping_overlay(ww, wh), s_ov[2]);
+    const FpsOverlay* hud[3] = {};
+    hud_modern_overlays(ww, wh, hud);
+    for (int i = 0; i < 3; i++) draw_overlay(hud[i], s_ov[i]);
+    draw_overlay(fps_overlay(wh), s_ov[3]);
+    draw_overlay(notice_overlay(ww, wh), s_ov[4]);
+    draw_overlay(ping_overlay(ww, wh), s_ov[5]);
     if (s_reshow ? s_reshow_shot : shot_due()) capture_backbuffer();
     gpu_timer_end();
     LARGE_INTEGER p0, p1;
@@ -763,6 +766,12 @@ void platform_show_window() {
         s_full_mode = g_settings.display;
         set_fullscreen(true);
     }
+}
+
+void platform_hide_window() {
+    if (!s_hwnd) return;
+    if (g_settings.display != DISPLAY_WINDOW) set_fullscreen(false); // it comes back as it was (platform_show_window)
+    ShowWindow(s_hwnd, SW_HIDE);
 }
 
 void platform_hold_frame() {

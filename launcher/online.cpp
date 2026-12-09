@@ -184,6 +184,7 @@ OnlineList online_list() {
 namespace {
 SOCKET s_link = INVALID_SOCKET;
 BattleCatalog s_cat;
+std::string s_bye;
 
 std::vector<std::string> split(const std::string& s, char sep) {
     std::vector<std::string> out;
@@ -261,10 +262,12 @@ void room_battles_feed(const char* line) { // test harness (the launcher's snaps
     else if (strncmp(line, "TBTEXT 1 ", 9) == 0) take_text(line + 9);
     else if (strncmp(line, "TBPACKS 1 ", 10) == 0) take_packs(line + 10);
 }
+std::string room_bye() { return s_bye; }
 
 int room_link_open() {
     room_link_close();
     s_cat = BattleCatalog();
+    s_bye.clear();
 #ifdef _WIN32
     WSADATA wd;
     if (WSAStartup(MAKEWORD(2, 2), &wd) != 0) return 0;
@@ -304,6 +307,7 @@ bool room_link_poll(RoomView& v) {
         if (strncmp(buf, "TBMAPS 1 ", 9) == 0) { take_maps(buf + 9); continue; }
         if (strncmp(buf, "TBTEXT 1 ", 9) == 0) { take_text(buf + 9); continue; }
         if (strncmp(buf, "TBPACKS 1 ", 10) == 0) { take_packs(buf + 10); continue; }
+        if (strncmp(buf, "TBBYE 1 ", 8) == 0) { s_bye = buf + 8; continue; }
         if (strncmp(buf, "TBROOM 1 ", 9) != 0) continue;
         line = buf;
         s_game = from;
@@ -336,8 +340,29 @@ bool room_link_poll(RoomView& v) {
         else if (k == "start") r.can_start = i != 0;
         else if (k == "playing") r.playing = i != 0;
         else if (k == "solo") r.solo = i != 0;
+        else if (k == "battle") r.battle = i != 0;
+        else if (k == "between") r.between = i != 0;
+        else if (k == "players") r.players = i;
+        else if (k == "pick") {
+            const std::vector<std::string> p = split(val, ',');
+            for (size_t j = 0; j < p.size() && j < 5; j++) r.pick[j] = atoi(p[j].c_str());
+        }
         else if (k == "slot") parse_list(val, r.slot);
         else if (k == "ping") parse_list(val, r.ping);
+        else if (k == "names") { // hex of each nickname, comma-separated (a nickname may hold spaces)
+            size_t a = 0;
+            for (int j = 0; j < 6 && a <= val.size(); j++) {
+                size_t b = val.find(',', a);
+                if (b == std::string::npos) b = val.size();
+                std::string n;
+                for (size_t c = a; c + 1 < b && n.size() < 15; c += 2) {
+                    const int ch = (int)strtol(val.substr(c, 2).c_str(), nullptr, 16);
+                    if (ch >= ' ' && ch <= '~') n += (char)ch;
+                }
+                r.name[j] = n;
+                a = b + 1;
+            }
+        }
     }
     v = r;
     return true;

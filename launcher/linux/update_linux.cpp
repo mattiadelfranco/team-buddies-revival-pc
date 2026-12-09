@@ -36,6 +36,7 @@
 extern char** environ;
 
 #include "../release_key.inc"
+#include "../editor_key.inc"
 
 namespace {
 using namespace upd;
@@ -310,8 +311,8 @@ void der_int(std::vector<unsigned char>& o, const unsigned char* p) {
 }
 
 // sig_b64: base64 of the 64-byte ECDSA P-256 signature (r, s) of data's SHA-256 (tools/sign_release.ps1)
-bool signature_ok(const std::string& data, const std::string& sig_b64) {
-    std::vector<unsigned char> key(k_release_key, k_release_key + sizeof k_release_key);
+bool signature_ok(const std::string& data, const std::string& sig_b64, const unsigned char (&pub)[72] = k_release_key) {
+    std::vector<unsigned char> key(pub, pub + 72);
     std::string b;
     if (test_server(b)) { // the harness's own key, only with its local server
         key.clear();
@@ -691,6 +692,12 @@ bool editor_download(const std::wstring& wtag, const std::wstring& wpath, Update
         err = status == 404 ? L"the release has no SHA256SUMS.txt" : L"couldn't download the editor";
         return false;
     }
+    std::string sig;
+    if (!http_get(base + "SHA256SUMS.txt.sig", false, 4 << 10, status, &sig) || status != 200) {
+        err = status == 404 ? L"the editor's release is not signed" : L"couldn't download the editor";
+        return false;
+    }
+    if (!signature_ok(sums, sig, k_editor_key)) { err = L"the editor's signature is not valid"; return false; }
     const std::string want = listed_hash(sums, name);
     if (want.empty()) { err = L"the editor's release has nothing for this system"; return false; }
     FILE* f = fopen((path + ".part").c_str(), "wbe");

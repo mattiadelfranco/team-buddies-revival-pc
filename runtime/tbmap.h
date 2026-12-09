@@ -27,6 +27,12 @@ typedef uint64_t u64;
 const int FORMAT = 2;                       // the newest manifest format this build reads (docs/TBMAP_FORMAT.md)
 const u32 MAX_LEVEL_BYTES = 8u << 20;       // a level's BIND, at most (main RAM is 16 MB, rec.h)
 const u32 MAX_PACKAGE_BYTES = 32u << 20;    // a .tbmap file, at most
+// A PNG is small on disk and big once read (4 bytes a pixel): a picture is at most PNG_MAX_SIDE on each side, and the
+// pictures of one level (its textures/ and loading.png) at most MAX_LEVEL_PIXELS together (4 such pictures, 64 MB
+// read). parse() turns a package over either down (the game, the launcher, a level that came from the host);
+// png_read reads no bigger picture.
+const u32 PNG_MAX_SIDE = 2048;
+const u64 MAX_LEVEL_PIXELS = 4ull * PNG_MAX_SIDE * PNG_MAX_SIDE;
 
 enum Mode : u32 { DEATHMATCH = 1, BOMBBALL = 2, DOMINATION = 4, CAPTURE = 8 };
 
@@ -88,6 +94,8 @@ std::vector<u8> make_tim(const std::vector<u32>& rgba, int pw, int ph, int w, in
 
 // PNG (8-bit gray, gray+alpha, RGB, RGBA; palette of 1-8 bits; not interlaced) into img. False for another kind.
 bool png_read(const u8* data, size_t n, Image& img);
+// a PNG's size from its header, without reading the picture; false: not a PNG
+bool png_size(const u8* data, size_t n, u32& w, u32& h);
 // img as a PNG (RGBA8, stored without compression)
 std::vector<u8> png_write(const Image& img);
 
