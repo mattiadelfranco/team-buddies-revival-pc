@@ -28,6 +28,8 @@
 - Online: chat in the launcher's waiting room, with the quick chat in the same log; typed lines also show in the game (PROTO 26).
 
 ### Changed
+- Online: START in a battle opens a pause menu on your screen only; the battle goes on for the others (it used to pause
+  everyone). The launcher's battle against the computer has the same menu, and goes on under it. Online protocol 27: every player needs this version.
 - Online: the match server is no longer the input referee by default (it dropped players about 300 ms away); the host can turn it on in the waiting room (online_referee).
 - A new install opens in 16:9 with a 1600 × 900 window; existing settings stay as they are.
 - The game opens straight at the main menu, without the logos and intro movies.
@@ -42,6 +44,7 @@
 - The other European disc (SCES-01923, English/French/German), experimental, also built from source.
 
 ### Fixed
+- Markers the game draws over a unit after the world (the R1 target ring) stay on their unit with a HUD size below 100%.
 - Saving no longer stutters the game, and a save finished right before quitting is kept.
 - Reverb no longer reads the wrong spot in sound memory with some room sizes.
 
