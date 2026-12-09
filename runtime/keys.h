@@ -18,8 +18,8 @@ inline const BindActionInfo& bind_action(int a) {
     static const BindActionInfo k[BA_COUNT] = {
         {"up", L"Up", L"Move up"}, {"down", L"Down", L"Move down"}, {"left", L"Left", L"Move left"},
         {"right", L"Right", L"Move right"}, {"cross", L"Cross", L"Jump"}, {"circle", L"Circle", L"Action, taunt"},
-        {"square", L"Square", L"Fire, pick up, throw"}, {"triangle", L"Triangle", L"Switch buddy"},
-        {"l1", L"L1", L"Give orders"}, {"r1", L"R1", L"Lock on target"}, {"l2", L"L2", L"Build"},
+        {"square", L"Square", L"Fire, pick up"}, {"triangle", L"Triangle", L"Next buddy"},
+        {"l1", L"L1", L"Give orders"}, {"r1", L"R1", L"Lock on"}, {"l2", L"L2", L"Build"},
         {"r2", L"R2", L"Binoculars"}, {"start", L"Start", L"Pause"}, {"select", L"Select", L"Rotate view"},
         {"l3", L"L3", L"L3"}, {"r3", L"R3", L"R3"}, {"fast_forward", L"Fast-forward", L"Fast-forward"}};
     return k[a];

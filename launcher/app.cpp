@@ -827,11 +827,11 @@ static void keycaps(float x, float y, const std::vector<std::wstring>& keys, con
 }
 
 // the keys on BindAction a (the first only unless all), arrows as arrows, long names as their caps
-static std::vector<std::wstring> keys_of(int a, bool all = false) {
+static std::vector<std::wstring> keys_of(int a, bool all = false, bool mouse = true) {
     std::vector<std::wstring> v;
     for (int i = 0; i < (all ? BIND_KEYS : 1); i++) {
         const int k = g_settings.bind.key[a][i];
-        if (k < 0 || k >= KEY_COUNT) continue;
+        if (k < 0 || k >= KEY_COUNT || (!mouse && key_mouse(k))) continue;
         const std::string n = key_info(k).name;
         v.push_back(n == "Up" ? L"↑" : n == "Down" ? L"↓" : n == "Left" ? L"←" : n == "Right" ? L"→"
                     : plat::from_utf8(n.size() > 6 ? key_info(k).cap : n.c_str())); // long names as caps: SHIFT, LMB, ESC
@@ -843,6 +843,79 @@ static std::vector<std::wstring> keys_of(std::initializer_list<int> as) {
     std::vector<std::wstring> v;
     for (int a : as) for (auto& k : keys_of(a)) v.push_back(k);
     return v;
+}
+
+// the Play page's controls, as teambuddies.ini has them (Settings, Buttons): the keyboard's keys in two columns, and
+// a drawing of the mouse with what its buttons and wheel do pointed at them
+static const struct { int a; const wchar_t* does; } kLegend[] = {
+    {-1, L"Move"}, {BA_CROSS, L"Jump"}, {BA_SQUARE, L"Fire, pick up"}, {BA_R1, L"Lock on"},
+    {BA_TRIANGLE, L"Switch buddy"}, {BA_CIRCLE, L"Action"}, {BA_L1, L"Orders"}, {BA_L2, L"Build"},
+    {BA_R2, L"Binoculars"}, {BA_SELECT, L"Rotate view"}, {BA_START, L"Pause"}};
+
+// what the mouse key m (key_mouse) does, "" if nothing; the wheel's either way counts for up and down too
+static std::wstring mouse_does(int m) {
+    for (int a = 0; a < BA_FAST; a++)
+        for (int k : g_settings.bind.key[a]) {
+            const int km = key_mouse(k);
+            if (km == m || (km == 6 && (m == 7 || m == 8))) {
+                for (auto& l : kLegend) if (l.a == a) return l.does;
+                return bind_action(a).does;
+            }
+        }
+    return L"";
+}
+
+static void controls_legend(float cx, float cw) {
+    using namespace ui;
+    const float kw = cw * 0.62f, colw = kw / 2, pitch = 31;
+    text(L"Keyboard", {cx, 364, kw, 22}, F_LABEL, col::tertiary);
+    int n = 0;
+    for (auto& l : kLegend) {
+        std::vector<std::wstring> k = l.a < 0 ? keys_of({BA_UP, BA_LEFT, BA_DOWN, BA_RIGHT}) : keys_of(l.a, true, false);
+        if (l.a >= 0 && k.empty()) continue; // on the mouse only: the drawing shows it
+        keycaps(cx + n % 2 * colw, 392 + n / 2 * pitch, k, l.does, colw);
+        n++;
+    }
+    // the mouse: a body with its two buttons and the wheel, each in its own colour with a line to what it does
+    const float x0 = cx + kw + 16, w = cw - kw - 16, mx = x0 + w / 2, my = 462, bw = 76, bh = 118;
+    text(L"Mouse", {x0, 364, w, 22}, F_LABEL, col::tertiary);
+    const u32 c_left = 0xFFE7A0DA, c_right = 0xFF8FB8F0, c_wheel = 0xFF7FD4B0;
+    const std::wstring left = mouse_does(1), right = mouse_does(3), mid = mouse_does(2);
+    const std::wstring up = mouse_does(7), down = mouse_does(8);
+    const std::wstring scroll = up == down ? up : up.empty() ? down : down.empty() ? up : up + L" / " + down;
+    fill({mx - bw / 2, my, bw, bh}, col::surface_high, bw / 2);
+    stroke({mx - bw / 2, my, bw, bh}, col::outline, bw / 2, 1.5f);
+    line(mx - bw / 2 + 3, my + 50, mx + bw / 2 - 3, my + 50, col::outline, 1.5f); // where the buttons end
+    line(mx, my + 2, mx, my + 50, col::outline, 1.5f);
+    if (!left.empty()) fill({mx - bw / 2 + 6, my + 6, bw / 2 - 12, 40}, col::alpha(c_left, 0.85f), 13);
+    if (!right.empty()) fill({mx + 6, my + 6, bw / 2 - 12, 40}, col::alpha(c_right, 0.85f), 13);
+    fill({mx - 6, my + 12, 12, 26}, !scroll.empty() || !mid.empty() ? c_wheel : col::outline_variant, 6);
+    stroke({mx - 6, my + 12, 12, 26}, col::surface, 6, 1.5f);
+    const float lw = mx - bw / 2 - 14 - x0; // the room either side of the mouse for a label
+    auto callout = [&](const std::wstring& does, const wchar_t* part, u32 c, float px, float py, bool on_left) {
+        if (does.empty()) return;
+        const float ex = on_left ? mx - bw / 2 - 10 : mx + bw / 2 + 10, ly = py + 34;
+        line(px, py, px, ly, c, 1.5f);
+        line(px, ly, ex, ly, c, 1.5f);
+        circle(px, py, 3, c);
+        const Rc r = {on_left ? x0 : ex + 4, ly - 20, lw, 20};
+        text(part, r, F_LABEL_SMALL, c, on_left ? A_RIGHT : A_LEFT);
+        text(does, {r.x, ly + 2, lw, 40}, F_BODY_SMALL, col::on_surface, on_left ? A_RIGHT : A_LEFT, true);
+    };
+    callout(left, L"LEFT CLICK", c_left, mx - bw / 4 - 2, my + 26, true);
+    callout(right, L"RIGHT CLICK", c_right, mx + bw / 4 + 2, my + 26, false);
+    // the wheel: turned and pressed, above the mouse
+    if (!scroll.empty() || !mid.empty()) {
+        line(mx, my + 12, mx, my - 6, c_wheel, 1.5f);
+        text(L"WHEEL", {x0, my - 62, w, 18}, F_LABEL_SMALL, c_wheel, A_CENTER);
+        float y = my - 44;
+        if (!scroll.empty()) { text(L"Scroll: " + scroll, {x0, y, w, 18}, F_BODY_SMALL, col::on_surface, A_CENTER); y += 18; }
+        if (!mid.empty()) text(L"Press: " + mid, {x0, y, w, 18}, F_BODY_SMALL, col::on_surface, A_CENTER);
+    }
+    std::wstring side; // the side buttons, if the ini puts them on something
+    if (!mouse_does(4).empty()) side = L"Back button: " + mouse_does(4);
+    if (!mouse_does(5).empty()) side += (side.empty() ? L"" : L"   ") + std::wstring(L"Forward: ") + mouse_does(5);
+    if (!side.empty()) text(side, {x0, my + bh + 8, w, 20}, F_BODY_SMALL, col::on_surface_variant, A_CENTER);
 }
 
 static void page_play() {
@@ -939,16 +1012,7 @@ static void page_play() {
     text(L"Open folder", {sc.r() - 112, sc.y, 100, sc.h}, F_LABEL, col::primary);
     if (clicked(ID_SAVES, sc)) open_saves();
 
-    text(L"On the keyboard and mouse", {cx, 364, cw, 22}, F_LABEL, col::tertiary);
-    float colw = cw / 3;
-    // what each key does in a battle, as teambuddies.ini has them (Settings, Buttons)
-    static const struct { int a; const wchar_t* does; } rows[] = {
-        {-1, L"Move"}, {BA_CROSS, L"Jump"}, {BA_SQUARE, L"Fire, pick up"}, {BA_R1, L"Lock on"},
-        {BA_TRIANGLE, L"Switch buddy"}, {BA_CIRCLE, L"Action"}, {BA_L1, L"Orders"}, {BA_L2, L"Build"},
-        {BA_R2, L"Binoculars"}, {BA_SELECT, L"Rotate view"}, {BA_START, L"Pause"}};
-    for (int n = 0; n < (int)(sizeof rows / sizeof rows[0]); n++)
-        keycaps(cx + n % 3 * colw, 392 + n / 3 * 32.0f,
-                rows[n].a < 0 ? keys_of({BA_UP, BA_LEFT, BA_DOWN, BA_RIGHT}) : keys_of(rows[n].a, true), rows[n].does, colw);
+    controls_legend(cx, cw);
 }
 
 static const struct { int w, h; } kSizes[] = {{960, 720}, {1280, 960}, {1440, 1080}, {1600, 1200}, {1920, 1440},
@@ -1032,7 +1096,12 @@ static int s_bind_dev;            // what the Buttons tab shows: 0 = the keyboar
 static int s_cap_action = -1;     // the key slot waiting for its key (action, slot); -1 = none
 static int s_cap_slot;
 
-static std::wstring key_wname(int k) { return k >= 0 && k < KEY_COUNT ? plat::from_utf8(key_info(k).name) : L""; }
+static std::wstring key_wname(int k) { // the mouse's as a player says them
+    static const wchar_t* const mouse[] = {L"", L"Left click", L"Wheel click", L"Right click", L"Back button",
+                                           L"Fwd button", L"Wheel", L"Wheel up", L"Wheel down"};
+    if (const int m = key_mouse(k)) return mouse[m];
+    return k >= 0 && k < KEY_COUNT ? plat::from_utf8(key_info(k).name) : L"";
+}
 static std::wstring act_name(int a) { return bind_action(a).does; }
 
 static void compact_keys(int a) { // an emptied first slot takes the second's key
@@ -1135,7 +1204,7 @@ static bool key_chip(int a, int i, Rc r) {
     } else if (k >= 0) {
         stroke(r, col::outline_variant, 8, 1);
         state_layer(r, id, col::on_surface, 8);
-        text(key_mouse(k) ? plat::from_utf8(key_info(k).cap) : key_wname(k), {r.x + 12, r.y, r.w - 40, r.h}, F_LABEL_SMALL, col::on_surface); // LMB, WHEEL
+        text(key_wname(k), {r.x + 12, r.y, r.w - 40, r.h}, F_LABEL_SMALL, col::on_surface);
     } else {
         stroke(r, col::alpha(col::outline_variant, 0.6f), 8, 1);
         state_layer(r, id, col::on_surface, 8);
@@ -1182,7 +1251,7 @@ static void tab_buttons() {
         }
         tw -= wm + wc + 28;
     }
-    text(s_bind_dev == 0 ? L"Click a slot, then press a key or click it with a mouse button or the wheel."
+    text(s_bind_dev == 0 ? L"Click a slot, then a key or mouse button."
                          : L"Every controller plays with these; the left stick always walks.",
          {cx + segmented_width(dev) + 20, 198, tw, 40}, F_BODY_SMALL, col::on_surface_variant);
     // two columns: the d-pad, the face buttons and Start; Select, the shoulders and the sticks (fast-forward: ini only)
