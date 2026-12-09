@@ -3,8 +3,8 @@
 ## Unreleased
 
 ### Added
-- Build boxes: a pick shows at once (dimmed until the team is on it), the items on the way no longer float over the
-  stacking pad, and the taps come faster (24 vblanks apart).
+- Build boxes: a pick sets the item directly, with no walk through the others; online it travels in the player's
+  input (PROTO 28).
 - Modern HUD: your team's pods at the top right are drawn crisp from the game's own pictures, always inside the picture,
   and the game's build icon next to the build boxes is gone in every state.
 - Online: every player's nickname over the buddy they steer, for everyone to see (your own in yellow).

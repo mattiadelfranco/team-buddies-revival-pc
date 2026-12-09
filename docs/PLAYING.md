@@ -191,12 +191,11 @@ seconds.
 - Four Fords and The Great Flood can be played by 2 to 6 players.
 - The two boxes at the top right, left of your team's pods (where the game shows its build icon), give your team its
   build instructions with the mouse, as L2 does on the pad. The right one shows the game's picture of what the team
-  builds now (a crate when nothing); a click opens a row of every picture the map has, and a click on one taps L2
-  for you until the team is on it: the box shows what you picked at once, dimmed with a yellow dot until the team is
-  on it, and the pictures of the items on the way do not float over the stacking pad (the longest change, six taps,
-  takes about 2.2 seconds; the taps' sound is still heard). The left one is the game's free build globe (L2 held), dimmed under a "no" sign
-  while free build is off; a click turns it on or off. Turning it on leaves nothing chosen and turning it off picks
-  the first item, as the pad does. Pressing L2 yourself cancels the taps still to come. While the battle's menu is
+  builds now (a crate when nothing); a click opens a row of every picture the map has, and a click on one sets it
+  at once, without going through the others as L2 does (online it travels with your input, so everyone's game does
+  the same in the same frame). The left one is the game's free build globe (L2 held), dimmed under a "no" sign
+  while free build is off; a click turns it on or off, and picking an item turns it off. L2 on the pad works as in
+  the game. While the battle's menu is
   open the boxes are hidden. With the modern HUD the game's own build icon is never shown, and your team's pods (a
   capsule a buddy, filled as far as its health, the marker under the one you steer) are drawn again from the game's
   own pictures, crisp, at the top right by the HUD's margin.
