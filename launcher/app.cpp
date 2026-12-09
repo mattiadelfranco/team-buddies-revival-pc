@@ -601,7 +601,7 @@ enum Ids { // widget ids (segmented buttons use id*32+segment, keep these below 
     ID_ONL_ROOM = 810, // + 0..11: the listed rooms' Join buttons
     ID_ONL_START = 830, ID_ONL_LEAVE, ID_ONL_EMOTE, // ID_ONL_EMOTE + 0..3: quick chat
     ID_ONL_CHAT = 836, ID_ONL_SEND,                   // the room's typed chat
-    ID_BT_TYPE = 840, ID_BT_MAP, ID_BT_LIMIT, ID_BT_TOYS, ID_BT_RADAR, ID_BT_STATS, ID_BT_REFEREE, ID_BT_ROTATE, // the host's battle and rules
+    ID_BT_TYPE = 840, ID_BT_MAP, ID_BT_LIMIT, ID_BT_TOYS, ID_BT_RADAR, ID_BT_STATS, ID_BT_REFEREE, // the host's battle and rules
     ID_MAPS = 860, ID_MAPS_ADD, ID_MAPS_FOLDER, ID_MAPS_LIST, ID_SOLO, ID_SOLO_CPUS, ID_PICK_CLOSE, ID_BT_TILE,
     ID_ED_OPEN = 880, ID_ED_STOP, ID_ED_UPDATE, ID_ED_BAR,
     ID_MAPS_ROW = 2000, // + 4 * row: Remove, its confirmation, Play, Edit
@@ -1611,7 +1611,6 @@ static void room_ended() {
     plat::kill_timer(TIMER_ROOM);
 }
 
-static void rotate_tick(); // map rotation (below)
 static void room_tick() {
     if (!s_room) return;
     if (!room_link_poll(s_rv)) {
@@ -1619,7 +1618,6 @@ static void room_tick() {
         return;
     }
     room_chat_new();
-    rotate_tick();
     if (s_rv.playing) plat::hide_window();      // the match's window is up
     else if (s_rv.between) plat::show_window(); // a battle is over: the next one is picked here
     if (s_rv.solo && s_rv.playing) s_solo_again = true; // when the battle ends the game ends: the room comes back
@@ -1697,28 +1695,6 @@ static bool map_fits(const BattleCatalog& c, int m, int type, int players) {
     }
     return false;
 }
-// Map rotation (online_rotate, the host's switch by BATTLE): when a battle is over the host's pick moves on to the
-// next map of the same type that fits the session, and the next battle starts by itself kRotateMs later (Next battle
-// starts it sooner; switching rotation off stops the count).
-static const unsigned long long kRotateMs = 15000;
-static unsigned long long s_rotate_at = 0; // when the next battle starts by itself (0: not counting)
-static bool s_was_between = false;
-static void rotate_tick() {
-    const RoomView& v = s_rv;
-    const bool between = v.between && v.me == 0 && !v.solo;
-    if (between && !s_was_between && g_settings.online_rotate) {
-        const BattleCatalog& c = room_battles();
-        const int n = (int)c.maps.size(), players = std::max(2, v.players);
-        for (int i = 1; i <= n; i++) {
-            const int m = (s_pick.map + i) % std::max(1, n);
-            if (map_fits(c, m, s_pick.type, players)) { s_pick.map = m; break; }
-        }
-        s_rotate_at = plat::ticks_ms() + kRotateMs;
-    }
-    if (!between || !g_settings.online_rotate) s_rotate_at = 0;
-    s_was_between = between;
-}
-
 // the host's battle to its game, again every 2 s (the game may have missed one): it goes with START
 // ---------------------------------------------------------------- the maps' pictures and the map picker
 // Each map from above, as the game draws it (--map-pictures, runtime/cdrom.cpp: map_<n>.png, custom_<id>.png, made
@@ -1974,17 +1950,6 @@ static void page_battle(Rc r, const RoomView& v) {
     const float gap = 12, w = (r.w - 3 * gap) / 4;
     const bool live = v.stage == 4 || v.stage == 3 || v.stage == 2 || v.stage == 1 || v.stage == 8 || v.between;
     const auto label = [&](int i, const wchar_t* s) { text(s, {r.x + i * (w + gap), r.y + 22, w, 18}, F_LABEL_SMALL, col::on_surface_variant); };
-    if (!v.solo) { // map rotation: after each battle the next map of this type, started by itself (rotate_tick)
-        const std::wstring rl = L"Next map by itself after each battle";
-        const float tw = text_width(rl, F_BODY_SMALL) + 12;
-        text(rl, {r.r() - 52 - tw, r.y - 8, tw, 32}, F_BODY_SMALL, col::on_surface_variant);
-        bool rot = g_settings.online_rotate;
-        if (toggle(ID_BT_ROTATE, {r.r() - 52, r.y - 8, 52, 32}, rot)) {
-            g_settings.online_rotate = rot;
-            save();
-            if (rot && v.between && !s_rotate_at) s_rotate_at = plat::ticks_ms() + kRotateMs;
-        }
-    }
     label(0, L"Type");
     label(1, L"Map");
     label(2, L"Limit");
@@ -2157,14 +2122,8 @@ static void page_room() {
         room_link_send("leave");
     }
     if (v.between && v.me == 0) { // the session goes on: the next battle, in every player's game at once
-        const bool can = s_pick_sent.compare(0, 7, "battle ") == 0 && s_pick_sent != "battle off";
-        std::wstring next = L"Next battle";
-        const unsigned long long now = plat::ticks_ms();
-        if (s_rotate_at && can) next += L" (" + std::to_wstring((s_rotate_at > now ? s_rotate_at - now + 999 : 0) / 1000) + L")";
-        const float nw = std::max(140.0f, text_width(next, F_LABEL) + 56);
-        const bool due = s_rotate_at && can && now >= s_rotate_at; // map rotation: it starts by itself
-        if (button_filled(ID_ONL_START, {rc.r() - 24 - lw - 12 - nw, by, nw, 40}, next, ic::play, can) || due) {
-            s_rotate_at = 0;
+        if (button_filled(ID_ONL_START, {rc.r() - 24 - lw - 12 - 140, by, 140, 40}, L"Next battle", ic::play,
+                          s_pick_sent.compare(0, 7, "battle ") == 0 && s_pick_sent != "battle off")) {
             room_link_send(s_pick_sent.c_str());
             room_link_send("next");
         }

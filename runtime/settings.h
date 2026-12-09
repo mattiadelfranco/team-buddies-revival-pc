@@ -88,9 +88,6 @@ struct Settings {
     // a room this machine hosts through the match server: the server decides every frame's inputs (the input referee).
     // Off by default: every frame waits for the server, and a player far from it (about 300 ms) is dropped
     bool online_referee = false;
-    // a room this machine hosts from the launcher: after each battle the next map of the same type is picked and starts
-    // by itself after a few seconds (the launcher's waiting room)
-    bool online_rotate = false;
     // matchmaking server for Quick Match and room codes (host[:port], port 7847 by default; empty = none):
     // the project's public tbmatch (server/)
     std::string match_server = "185.128.227.91";

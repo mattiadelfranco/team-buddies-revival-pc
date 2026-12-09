@@ -156,7 +156,6 @@ void settings_load(const std::string& path) {
     if (kv.count("online_radar")) { const std::string& v = kv["online_radar"]; s.online_radar = v == "off" ? 0 : v == "all" ? 2 : 1; }
     B("online_stats", s.online_stats);
     B("online_referee", s.online_referee);
-    B("online_rotate", s.online_rotate);
     if (kv.count("match_server")) s.match_server = kv["match_server"];
     I("log_level", s.log_level);
     for (int a = 0; a < BA_COUNT; a++) {
@@ -296,8 +295,6 @@ bool settings_save(const std::string& path) {
         f << "; a room you host through the match server: the server decides every frame's inputs (off: the players'\n";
         f << "; games agree among themselves; on: every frame waits for the server, players far from it are dropped)\n";
         f << "online_referee = " << b(s.online_referee) << "\n";
-        f << "; a room you host from the launcher: after each battle the next map of the same type starts by itself\n";
-        f << "online_rotate = " << b(s.online_rotate) << "\n";
         f << "; matchmaking server for Quick Match and room codes (host name or IP, optionally :port)\n";
         f << "match_server = " << s.match_server << "\n";
         f << "log_level = " << s.log_level << "\n\n";
