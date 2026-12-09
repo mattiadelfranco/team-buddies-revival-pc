@@ -74,18 +74,24 @@ const FpsOverlay* online_pause_overlay(int window_w, int window_h); // the menu,
 bool online_pause_open();                                        // the menu is open
 bool hud_mouse(int& x, int& y, bool& left);                      // plat_mouse, or the test harness's TB_MOUSE
 
-// --- build_hud.cpp: the BUILD box and the AUTO button above the MENU button (the L2 build instructions, by mouse) ---
+// --- build_hud.cpp: the build boxes at the top right of the battle's HUD (the L2 build instructions, by mouse) ---
 void build_hud_input();                                          // every frame, after online_pause_input: the local pad
 const FpsOverlay* build_hud_overlay(int window_w, int window_h); // nullptr: not shown
-const char* build_item_label(int row);                           // the list's row 0-6 (0: NONE)
-// what hud_modern_build_box draws: the item's list row (-1 not known), AUTO lit, the list open, the part under the
-// pointer (-1 none, 0 the BUILD box, 1 AUTO, 2 + i the list's row i)
+// what hud_modern_build_box draws: the item's row (-1 not known; 0 NONE, then the chain's items), free build on, the
+// row of pictures open, the part under the pointer (-1 none, 0 the item box, 1 the globe box, 2 + i the row's item i)
 struct BuildBoxView {
     int row = -1, hot = -1;
     bool auto_on = false, list = false;
     bool operator==(const BuildBoxView& o) const { return row == o.row && hot == o.hot && auto_on == o.auto_on && list == o.list; }
 };
 const int BUILD_ROWS = 7;
+// the game's pictures as read from VRAM (premultiplied RGBA, w x h texels; empty: not found): 0 the crate's face,
+// 1-6 the items of rows 1-6, 7 the free build globe
+struct BuildIcon { int w = 0, h = 0; std::vector<u32> px; };
+const int BUILD_ICONS = 8;
+struct BuildIcons { BuildIcon icon[BUILD_ICONS]; unsigned version = 0; };
 struct BuildBoxRects { int x[2 + BUILD_ROWS], y[2 + BUILD_ROWS], w[2 + BUILD_ROWS], h[2 + BUILD_ROWS]; int n = 0; }; // window pixels
-const FpsOverlay* hud_modern_build_box(int ww, int wh, const BuildBoxView& v, BuildBoxRects& r); // hud_modern.cpp
+// hud_modern.cpp: the boxes ending at anchor[0] (x), centred on anchor[1]..anchor[2] (y), fractions of the picture
+const FpsOverlay* hud_modern_build_box(int ww, int wh, const BuildBoxView& v, const BuildIcons& icons, const float anchor[3],
+                                       BuildBoxRects& r);
 int platform_input_frame();           // frames counted by the scripted test input (TB_INPUT)

@@ -26,10 +26,12 @@
 - Editor page in the launcher: downloads the signed level editor, runs it in the browser, Edit on custom levels.
 - Online on the European disc: each player sees the game's text in their own language (pixel font).
 - Online: chat in the launcher's waiting room, with the quick chat in the same log; typed lines also show in the game (PROTO 26).
-- Build instructions by mouse: a BUILD box above the MENU button shows what your team builds; a click opens the list
-  (NONE, WEAPON, GRENADES, BUDDY, BIG WEAPON, BIG BUDDY, VEHICLE) and picking one taps L2 for you until the team
-  builds it. AUTO beside it is lit while free build is on; a click turns it on or off. Your own L2 still works and
-  cancels what is queued. Online it is your own L2 input, like the pad's.
+- Build instructions by mouse: two boxes at the top right, in place of the game's build icon left of your team's pods.
+  One shows the game's picture of what your team builds (a crate when nothing); a click opens a row of every
+  picture, and picking one taps L2 for you until the team builds it. The other is the game's free build globe,
+  dimmed under a "no" sign while free build is off; a click turns it on or off. The pictures are the map's own, read
+  from the game while it runs. Your own L2 still works and cancels what is queued. Online it is your own L2 input,
+  like the pad's. The MENU button is smaller.
 
 ### Changed
 - The battle's menu is new, in every battle, and takes the place of the game's own pause menu: START or the MENU
