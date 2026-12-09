@@ -10,6 +10,7 @@
 //   level.bind      the level: the BIND of a BUDDIES.DAT level entry (TIM, TIM.BND, MDL.BND, PLD, PND, CL2, PTH),
 //   or level/       the same files one by one, put together in that order (by their extensions).
 //   textures/       <hash>.png: pictures drawn in place of the game's texels while the level is picked (texpack.h).
+//   music.mp3       the level's own battle music, played in place of the game's track (cdrom.cpp, mp3.h).
 // Any other file is kept for later formats and the launcher (preview.png ...) and ignored here.
 // No code from a package ever runs: it is data the game reads as one of its own levels.
 #pragma once
@@ -27,6 +28,12 @@ typedef uint64_t u64;
 const int FORMAT = 2;                       // the newest manifest format this build reads (docs/TBMAP_FORMAT.md)
 const u32 MAX_LEVEL_BYTES = 8u << 20;       // a level's BIND, at most (main RAM is 16 MB, rec.h)
 const u32 MAX_PACKAGE_BYTES = 32u << 20;    // a .tbmap file, at most
+// A PNG is small on disk and big once read (4 bytes a pixel): a picture is at most PNG_MAX_SIDE on each side, and the
+// pictures of one level (its textures/ and loading.png) at most MAX_LEVEL_PIXELS together (4 such pictures, 64 MB
+// read). parse() turns a package over either down (the game, the launcher, a level that came from the host);
+// png_read reads no bigger picture.
+const u32 PNG_MAX_SIDE = 2048;
+const u64 MAX_LEVEL_PIXELS = 4ull * PNG_MAX_SIDE * PNG_MAX_SIDE;
 
 enum Mode : u32 { DEATHMATCH = 1, BOMBBALL = 2, DOMINATION = 4, CAPTURE = 8 };
 
@@ -50,6 +57,7 @@ struct Map {
     std::vector<u32> loading;  // format 2: loading.png's pixels (RGBA8), loading_w x loading_h; empty none
     int loading_w = 0, loading_h = 0;
     int music = -1;            // format 2: the battle music, one of the game's 8 tracks (TEAMBUDG.XA's channels); -1 the base map's
+    std::vector<u8> song;      // music.mp3: the level's own battle music, in place of the track above; empty none
     std::vector<u8> level;     // the BIND
     std::vector<std::pair<u64, std::vector<u8>>> textures;   // textures/<16 hex digits>.png: texture pictures (texpack.h)
     u64 hash = 0;              // FNV-1a of the whole .tbmap file: the same package on every machine
@@ -88,6 +96,8 @@ std::vector<u8> make_tim(const std::vector<u32>& rgba, int pw, int ph, int w, in
 
 // PNG (8-bit gray, gray+alpha, RGB, RGBA; palette of 1-8 bits; not interlaced) into img. False for another kind.
 bool png_read(const u8* data, size_t n, Image& img);
+// a PNG's size from its header, without reading the picture; false: not a PNG
+bool png_size(const u8* data, size_t n, u32& w, u32& h);
 // img as a PNG (RGBA8, stored without compression)
 std::vector<u8> png_write(const Image& img);
 

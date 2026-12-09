@@ -3,45 +3,45 @@
 ## Unreleased
 
 ### Added
-- Online page in the launcher: open rooms, Quick Match, new rooms and room codes, with the mouse and keyboard.
-- Online: the host picks the battle (type, map, limit, toys) in the launcher's waiting room; the game opens straight in it.
-- One launcher for the USA and the European disc: it starts the game of the disc you pick.
-- European disc (SCES-02986): pick the language in the launcher (Settings, Game); the game starts in it, no language screen.
-- Custom levels: `.tbmap` files in the `maps` folder next to the game are more maps in BATTLE SELECT, each standing
-  in for one of the game's maps (its world, rules and players). A level can be many MB: the emulated console has 16 MB
-  of RAM, its heap above the 2 MB the console had. Make one with `tools/tbmap_pack.py`; see `docs/CUSTOM_LEVELS.md`.
-- Maps page in the launcher: the custom levels in the `maps` folder (name, author, the map each stands in for, battle
-  types, size), Add from file (a newer version of the same level replaces the old one), Remove, Open folder.
-- Solo against the computer: Online, Solo vs computer opens the same room as online play, alone: pick the battle type,
-  the map, the limit, the toys and the computer teams, then Start battle; the game opens straight in the battle and the
-  room comes back when it ends. Every custom level on the Maps page has a Play button that opens it there.
-- The map picker: the waiting room's map is a picture of the map; clicking it shows every map that fits as a tile,
-  the game's maps and the custom levels apart, each drawn from above by the game (`--map-pictures`).
-- `--battle-now map=N|id type=0-3 cpus=1-3 limit=0-4 toys=0-24` starts the game straight in a battle against the
-  computer.
-- Online on custom levels: the host picks a custom level in the waiting room and the players that don't have it get it
-  from the host before the start (kept in their `maps` folder); during the session BATTLE SELECT offers that level
-  alone, on every machine alike. Players with different `maps` folders now meet in the same rooms (PROTO 22).
-- Texture pictures (hardware renderer): PNGs drawn in place of the game's textures at any resolution, from the
-  `textures` folder next to the game or from a custom level's `.tbmap`; `TB_TEXTURE_DUMP` writes the textures drawn
-  as PNGs named for them. See `docs/CUSTOM_LEVELS.md`.
-- Custom levels, format 2: a `.tbmap` can have battles of its own (types, up to 6 players, the rules of any of the
-  game's battles or a mission script of its own), unit stats, its 6 crates, one of the game's 8 battle tracks and its
-  own loading picture; see `docs/TBMAP_FORMAT.md`.
-- The launcher's solo room and `--battle-now` now start Capture, Domination and Bomb Ball battles too (the battle
-  type's help screen no longer waits for a button).
-- Level editor in the launcher (Editor page): Open downloads the editor the first time (its own release, with a Python
-  of its own: nothing to install), has the game copy the disc's levels for it (`--editor-data`, European disc), and
-  opens it in the browser; its Export .tbmap puts the level straight into the Maps page. Edit next to a custom level
-  on the Maps page opens that level in the editor, and exporting it again replaces it. The editor stops with the
-  launcher; a newer editor release shows an Update button.
-- A level can place up to 24 humans and mechs (the game had room for 9) and 64 units in all; more are left out instead
-  of a black screen.
+- Modern HUD (optional): health above ammo bottom left and the timer on top, crisp pixel art; the launcher asks once.
+- HUD size setting: the battle HUD shrinks towards its corners.
+- Pixel font for the game's letters (optional, Pixel Operator, CC0).
+- Online page in the launcher: open rooms, Quick Match, room codes and the waiting room, where the host picks the battle.
+- One launcher for the USA and the European disc; the European language is picked in the launcher.
+- Online nicknames, shown with each player's ping.
+- Online: a player list in battle (modern HUD) with every player's team colour, nickname and ping.
+- Online: the host picks the radar (map and bases, everything, or off) and whether the others' health shows.
+- Custom levels: .tbmap files in the maps folder are more maps in BATTLE SELECT (docs/CUSTOM_LEVELS.md).
+- 16 MB of emulated RAM, for bigger levels.
+- Maps page in the launcher: add, remove and list custom levels.
+- Online on custom levels: the host sends its level to players who lack it.
+- Texture packs: PNGs drawn in place of the game's textures, from textures/ or a .tbmap (hardware renderer).
+- Levels can place up to 24 humans and mechs and 64 units.
+- Quick battle against the computer, started from the launcher.
+- Custom levels can bring their own battle music: a music.mp3 in the .tbmap plays in place of the game's track.
+- Solo room against the computer, and a map picker with a picture of every map.
+- Custom levels, format 2: their own battles, rules, unit stats, crates, music and loading picture.
+- Map covers in the launcher.
+- Online: after a battle the launcher shows the room again, and the host starts the next battle from there.
+- Online: the other players see the host's battle as it is picked (PROTO 25).
+- Editor page in the launcher: downloads the signed level editor, runs it in the browser, Edit on custom levels.
+- Online on the European disc: each player sees the game's text in their own language (pixel font).
+- Online: chat in the launcher's waiting room, with the quick chat in the same log; typed lines also show in the game (PROTO 26).
 
 ### Changed
-- Online: the disc's levels are part of the disc check, so players with an edited disc image are not put in the same
-  game as players with the original (PROTO 22).
-- The game opens straight at the main menu: no logos or intro movies.
+- The battle's menu is new, in every battle, and takes the place of the game's own pause menu: START or the MENU
+  button above health and ammo opens it, and it works with the mouse too (point, click, drag the sliders). Offline it
+  holds everything the game's menu had (camera, autoswitch, effects, music and speech levels, control type,
+  vibration, EXIT GAME) and the game waits while it is open; online it holds this PC's music and effects levels
+  (`music_volume`, `effects_volume`) and LEAVE MATCH, and the match goes on (see below).
+- Online: START in a battle opens a pause menu on your screen only; the battle goes on for the others (it used to pause
+  everyone). The launcher's battle against the computer has the same menu, and goes on under it. Online protocol 27: every player needs this version.
+- Online: the match server is no longer the input referee by default (it dropped players about 300 ms away); the host can turn it on in the waiting room (online_referee).
+- A new install opens in 16:9 with a 1600 × 900 window; existing settings stay as they are.
+- The game opens straight at the main menu, without the logos and intro movies.
+- Online: the disc's levels are part of the disc check, so edited discs don't meet the original.
+- Loads are quicker: the drive reads the game's data 8 times as fast (PROTO 24).
+- build.bat also builds the European disc's game (TeamBuddiesEU).
 
 ## 0.11.0 - 2026-12-08
 
@@ -50,6 +50,7 @@
 - The other European disc (SCES-01923, English/French/German), experimental, also built from source.
 
 ### Fixed
+- Markers the game draws over a unit after the world (the R1 target ring) stay on their unit with a HUD size below 100%.
 - Saving no longer stutters the game, and a save finished right before quitting is kept.
 - Reverb no longer reads the wrong spot in sound memory with some room sizes.
 

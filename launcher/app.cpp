@@ -350,6 +350,10 @@ void app_disc_chosen(const std::wstring& picked) {
 static void start(const std::vector<std::string>& args, bool hide = true);
 static void play() { start({}); }
 static void room_ended();
+// the ONLINE page's game in the background (page_room): its waiting room as it sent it last
+static bool s_room;
+static RoomView s_rv;
+static std::string s_pick_sent;  // the "battle ..." line the game has, as far as the launcher knows
 
 // the game for the disc at hand (an unknown disc: the first one's, which says what it needs)
 static std::wstring game_name() {
@@ -393,6 +397,8 @@ static bool s_solo_again;   // the solo room's battle ended (not left): its room
 static void solo_go();
 static void game_exited(int code) {
     s_game = false;
+    std::string bye; // an online session from here: why it ended, as the game said
+    if (s_room) { room_link_poll(s_rv); bye = room_bye(); }
     room_ended();
     if (s_solo_again && code == 0) { // the room's game runs unseen: the launcher shows the room again
         s_solo_again = false;
@@ -406,6 +412,11 @@ static void game_exited(int code) {
     SDL_InitSubSystem(SDL_INIT_GAMEPAD);
     refresh_all();
     plat::game_ended();
+    if (code == 0 && !bye.empty()) {
+        std::wstring w = plat::from_utf8(bye);
+        if (!w.empty()) w[0] = (wchar_t)towupper(w[0]);
+        snack(L"The online session ended: " + w + L".");
+    }
     if (code != 0) {
         wchar_t msg[200];
         swprintf(msg, 200, L"The game quit with an error (code %u). teambuddies.log has the details.", (unsigned)code);
@@ -580,20 +591,23 @@ enum Ids { // widget ids (segmented buttons use id*32+segment, keep these below 
     ID_NAV = 10, ID_TABS = 20, ID_RESET = 30, ID_CHOOSE, ID_PLAY, ID_PLAY_BIG, ID_DISC_ROW,
     ID_RENDERER = 40, ID_SCALE, ID_TRUECOLOR, ID_TEXFILTER, ID_VSYNC, ID_FRAMERATE, ID_AA, ID_HDTEXT, ID_RECOMMEND,
     ID_AICLEAR = 49,
-    ID_DISPLAY = 50, ID_WINSIZE, ID_ASPECT, ID_SCALING, ID_WIDESCREEN, ID_SHOWFPS, ID_FSRES,
+    ID_DISPLAY = 50, ID_WINSIZE, ID_ASPECT, ID_SCALING, ID_WIDESCREEN, ID_SHOWFPS, ID_FSRES, ID_HUDSCALE,
     ID_SKIPINTRO = 60, ID_CPU, ID_VOLUME, ID_MULTITAP, ID_DISCORD, ID_SMOOTH, ID_LANGUAGE,
     ID_ICONS = 70, ID_VIBRATION, ID_ANALOG,
     ID_UPDATE = 80, ID_UPDATE_AUTO, ID_UPDATE_PAGE, ID_UPDATE_BAR,
-    ID_BIND_DEV = 90, ID_BIND = 100, // ID_BIND + action * 8 + 0/1: key slots, 2/3: their clear buttons, 4: controller
-    ID_ONLINE = 800, ID_ONL_QUICK, ID_ONL_PUBLIC, ID_ONL_PRIVATE, ID_ONL_JOIN, ID_ONL_CODE,
+    ID_BIND_DEV = 90, ID_BIND_MODERN, ID_BIND_CLASSIC, ID_BIND = 100, // ID_BIND + action * 8 + 0/1: key slots, 2/3: their clear buttons, 4: controller
+    ID_HUDSTYLE = 58,
+    ID_ONLINE = 800, ID_ONL_QUICK, ID_ONL_PUBLIC, ID_ONL_PRIVATE, ID_ONL_JOIN, ID_ONL_CODE, ID_ONL_NAME,
     ID_ONL_ROOM = 810, // + 0..11: the listed rooms' Join buttons
     ID_ONL_START = 830, ID_ONL_LEAVE, ID_ONL_EMOTE, // ID_ONL_EMOTE + 0..3: quick chat
-    ID_BT_TYPE = 840, ID_BT_MAP, ID_BT_LIMIT, ID_BT_TOYS, // the host's battle
+    ID_ONL_CHAT = 836, ID_ONL_SEND,                   // the room's typed chat
+    ID_BT_TYPE = 840, ID_BT_MAP, ID_BT_LIMIT, ID_BT_TOYS, ID_BT_RADAR, ID_BT_STATS, ID_BT_REFEREE, // the host's battle and rules
     ID_MAPS = 860, ID_MAPS_ADD, ID_MAPS_FOLDER, ID_MAPS_LIST, ID_SOLO, ID_SOLO_CPUS, ID_PICK_CLOSE, ID_BT_TILE,
     ID_ED_OPEN = 880, ID_ED_STOP, ID_ED_UPDATE, ID_ED_BAR,
     ID_MAPS_ROW = 2000, // + 4 * row: Remove, its confirmation, Play, Edit
     ID_PICK_TILE = 1000, // + map: the map picker's tiles
     ID_DLG = 900, ID_DLG_SKIP, ID_DLG_LATER, ID_DLG_UPDATE, ID_DLG_NOTES, // the update pop-up
+    ID_HUD = 910, ID_HUD_KEEP, ID_HUD_USE,                                // the first start's HUD pop-up
 };
 
 static float content_x() { return kNavW + 40; }
@@ -812,14 +826,16 @@ static void keycaps(float x, float y, const std::vector<std::wstring>& keys, con
     text(action, {kx + 6, y, x + colw - kx - 10, 26}, F_BODY_SMALL, col::on_surface_variant);
 }
 
-// the keys on BindAction a (the first only unless all), arrows as arrows
-static std::vector<std::wstring> keys_of(int a, bool all = false) {
+// the keys on BindAction a (the first only unless all), arrows as arrows, long names as their caps
+static std::vector<std::wstring> keys_of(int a, bool all = false, bool mouse = true) {
     std::vector<std::wstring> v;
     for (int i = 0; i < (all ? BIND_KEYS : 1); i++) {
         const int k = g_settings.bind.key[a][i];
-        if (k < 0 || k >= KEY_COUNT) continue;
+        if (k < 0 || k >= KEY_COUNT || (!mouse && key_mouse(k))) continue;
         const std::string n = key_info(k).name;
-        v.push_back(n == "Up" ? L"↑" : n == "Down" ? L"↓" : n == "Left" ? L"←" : n == "Right" ? L"→" : plat::from_utf8(n));
+        v.push_back(n == "Up" ? L"↑" : n == "Down" ? L"↓" : n == "Left" ? L"←" : n == "Right" ? L"→"
+                    : plat::from_utf8(n.size() > 6 ? key_info(k).cap : n.c_str())); // long names as caps: SHIFT, LMB, ESC
+
     }
     return v;
 }
@@ -827,6 +843,79 @@ static std::vector<std::wstring> keys_of(std::initializer_list<int> as) {
     std::vector<std::wstring> v;
     for (int a : as) for (auto& k : keys_of(a)) v.push_back(k);
     return v;
+}
+
+// the Play page's controls, as teambuddies.ini has them (Settings, Buttons): the keyboard's keys in two columns, and
+// a drawing of the mouse with what its buttons and wheel do pointed at them
+static const struct { int a; const wchar_t* does; } kLegend[] = {
+    {-1, L"Move"}, {BA_CROSS, L"Jump"}, {BA_SQUARE, L"Fire, pick up"}, {BA_R1, L"Lock on"},
+    {BA_TRIANGLE, L"Switch buddy"}, {BA_CIRCLE, L"Action"}, {BA_L1, L"Orders"}, {BA_L2, L"Build"},
+    {BA_R2, L"Binoculars"}, {BA_SELECT, L"Rotate view"}, {BA_START, L"Pause"}};
+
+// what the mouse key m (key_mouse) does, "" if nothing; the wheel's either way counts for up and down too
+static std::wstring mouse_does(int m) {
+    for (int a = 0; a < BA_FAST; a++)
+        for (int k : g_settings.bind.key[a]) {
+            const int km = key_mouse(k);
+            if (km == m || (km == 6 && (m == 7 || m == 8))) {
+                for (auto& l : kLegend) if (l.a == a) return l.does;
+                return bind_action(a).does;
+            }
+        }
+    return L"";
+}
+
+static void controls_legend(float cx, float cw) {
+    using namespace ui;
+    const float kw = cw * 0.62f, colw = kw / 2, pitch = 31;
+    text(L"Keyboard", {cx, 364, kw, 22}, F_LABEL, col::tertiary);
+    int n = 0;
+    for (auto& l : kLegend) {
+        std::vector<std::wstring> k = l.a < 0 ? keys_of({BA_UP, BA_LEFT, BA_DOWN, BA_RIGHT}) : keys_of(l.a, true, false);
+        if (l.a >= 0 && k.empty()) continue; // on the mouse only: the drawing shows it
+        keycaps(cx + n % 2 * colw, 392 + n / 2 * pitch, k, l.does, colw);
+        n++;
+    }
+    // the mouse: a body with its two buttons and the wheel, each in its own colour with a line to what it does
+    const float x0 = cx + kw + 16, w = cw - kw - 16, mx = x0 + w / 2, my = 462, bw = 76, bh = 118;
+    text(L"Mouse", {x0, 364, w, 22}, F_LABEL, col::tertiary);
+    const u32 c_left = 0xFFE7A0DA, c_right = 0xFF8FB8F0, c_wheel = 0xFF7FD4B0;
+    const std::wstring left = mouse_does(1), right = mouse_does(3), mid = mouse_does(2);
+    const std::wstring up = mouse_does(7), down = mouse_does(8);
+    const std::wstring scroll = up == down ? up : up.empty() ? down : down.empty() ? up : up + L" / " + down;
+    fill({mx - bw / 2, my, bw, bh}, col::surface_high, bw / 2);
+    stroke({mx - bw / 2, my, bw, bh}, col::outline, bw / 2, 1.5f);
+    line(mx - bw / 2 + 3, my + 50, mx + bw / 2 - 3, my + 50, col::outline, 1.5f); // where the buttons end
+    line(mx, my + 2, mx, my + 50, col::outline, 1.5f);
+    if (!left.empty()) fill({mx - bw / 2 + 6, my + 6, bw / 2 - 12, 40}, col::alpha(c_left, 0.85f), 13);
+    if (!right.empty()) fill({mx + 6, my + 6, bw / 2 - 12, 40}, col::alpha(c_right, 0.85f), 13);
+    fill({mx - 6, my + 12, 12, 26}, !scroll.empty() || !mid.empty() ? c_wheel : col::outline_variant, 6);
+    stroke({mx - 6, my + 12, 12, 26}, col::surface, 6, 1.5f);
+    const float lw = mx - bw / 2 - 14 - x0; // the room either side of the mouse for a label
+    auto callout = [&](const std::wstring& does, const wchar_t* part, u32 c, float px, float py, bool on_left) {
+        if (does.empty()) return;
+        const float ex = on_left ? mx - bw / 2 - 10 : mx + bw / 2 + 10, ly = py + 34;
+        line(px, py, px, ly, c, 1.5f);
+        line(px, ly, ex, ly, c, 1.5f);
+        circle(px, py, 3, c);
+        const Rc r = {on_left ? x0 : ex + 4, ly - 20, lw, 20};
+        text(part, r, F_LABEL_SMALL, c, on_left ? A_RIGHT : A_LEFT);
+        text(does, {r.x, ly + 2, lw, 40}, F_BODY_SMALL, col::on_surface, on_left ? A_RIGHT : A_LEFT, true);
+    };
+    callout(left, L"LEFT CLICK", c_left, mx - bw / 4 - 2, my + 26, true);
+    callout(right, L"RIGHT CLICK", c_right, mx + bw / 4 + 2, my + 26, false);
+    // the wheel: turned and pressed, above the mouse
+    if (!scroll.empty() || !mid.empty()) {
+        line(mx, my + 12, mx, my - 6, c_wheel, 1.5f);
+        text(L"WHEEL", {x0, my - 62, w, 18}, F_LABEL_SMALL, c_wheel, A_CENTER);
+        float y = my - 44;
+        if (!scroll.empty()) { text(L"Scroll: " + scroll, {x0, y, w, 18}, F_BODY_SMALL, col::on_surface, A_CENTER); y += 18; }
+        if (!mid.empty()) text(L"Press: " + mid, {x0, y, w, 18}, F_BODY_SMALL, col::on_surface, A_CENTER);
+    }
+    std::wstring side; // the side buttons, if the ini puts them on something
+    if (!mouse_does(4).empty()) side = L"Back button: " + mouse_does(4);
+    if (!mouse_does(5).empty()) side += (side.empty() ? L"" : L"   ") + std::wstring(L"Forward: ") + mouse_does(5);
+    if (!side.empty()) text(side, {x0, my + bh + 8, w, 20}, F_BODY_SMALL, col::on_surface_variant, A_CENTER);
 }
 
 static void page_play() {
@@ -923,18 +1012,7 @@ static void page_play() {
     text(L"Open folder", {sc.r() - 112, sc.y, 100, sc.h}, F_LABEL, col::primary);
     if (clicked(ID_SAVES, sc)) open_saves();
 
-    text(L"On the keyboard", {cx, 364, cw, 22}, F_LABEL, col::tertiary);
-    float colw = cw / 3;
-    // as teambuddies.ini has them (Settings, Buttons)
-    keycaps(cx, 392, keys_of({BA_LEFT, BA_UP, BA_RIGHT, BA_DOWN}), L"D-pad", colw);
-    keycaps(cx + colw, 392, keys_of(BA_CROSS), L"Cross", colw);
-    keycaps(cx + 2 * colw, 392, keys_of(BA_CIRCLE), L"Circle", colw);
-    keycaps(cx, 424, keys_of(BA_SQUARE), L"Square", colw);
-    keycaps(cx + colw, 424, keys_of(BA_TRIANGLE), L"Triangle", colw);
-    keycaps(cx + 2 * colw, 424, keys_of(BA_START), L"Start", colw);
-    keycaps(cx, 456, keys_of({BA_L1, BA_R1}), L"L1 / R1", colw);
-    keycaps(cx + colw, 456, keys_of({BA_L2, BA_R2}), L"L2 / R2", colw);
-    keycaps(cx + 2 * colw, 456, keys_of(BA_SELECT), L"Select", colw);
+    controls_legend(cx, cw);
 }
 
 static const struct { int w, h; } kSizes[] = {{960, 720}, {1280, 960}, {1440, 1080}, {1600, 1200}, {1920, 1440},
@@ -970,7 +1048,7 @@ static void reset_tab() {
     Settings& s = g_settings;
     switch (s_tab) {
     case 0: s.renderer = d.renderer; s.scale = d.scale; s.anti_aliasing = d.anti_aliasing; s.frame_rate = d.frame_rate; s.true_color = d.true_color; s.texture_filter = d.texture_filter; s.hd_text = d.hd_text; break;
-    case 1: s.display = d.display; s.window_w = d.window_w; s.window_h = d.window_h; s.fullscreen_w = d.fullscreen_w; s.fullscreen_h = d.fullscreen_h; s.aspect = d.aspect; s.bilinear = d.bilinear; s.widescreen = d.widescreen; s.vsync = d.vsync; s.show_fps = d.show_fps; break;
+    case 1: s.display = d.display; s.window_w = d.window_w; s.window_h = d.window_h; s.fullscreen_w = d.fullscreen_w; s.fullscreen_h = d.fullscreen_h; s.aspect = d.aspect; s.bilinear = d.bilinear; s.widescreen = d.widescreen; s.vsync = d.vsync; s.show_fps = d.show_fps; s.hud_scale = d.hud_scale; break;
     case 2: // CPU speed and smooth sound are set in the ini only, so Reset leaves them
         s.skip_intro = d.skip_intro; s.language = d.language; s.volume = d.volume;
         s.check_updates = d.check_updates; s.discord = d.discord; break;
@@ -1018,8 +1096,13 @@ static int s_bind_dev;            // what the Buttons tab shows: 0 = the keyboar
 static int s_cap_action = -1;     // the key slot waiting for its key (action, slot); -1 = none
 static int s_cap_slot;
 
-static std::wstring key_wname(int k) { return k >= 0 && k < KEY_COUNT ? plat::from_utf8(key_info(k).name) : L""; }
-static std::wstring act_name(int a) { return bind_action(a).name; }
+static std::wstring key_wname(int k) { // the mouse's as a player says them
+    static const wchar_t* const mouse[] = {L"", L"Left click", L"Wheel click", L"Right click", L"Back button",
+                                           L"Fwd button", L"Wheel", L"Wheel up", L"Wheel down"};
+    if (const int m = key_mouse(k)) return mouse[m];
+    return k >= 0 && k < KEY_COUNT ? plat::from_utf8(key_info(k).name) : L"";
+}
+static std::wstring act_name(int a) { return bind_action(a).does; }
 
 static void compact_keys(int a) { // an emptied first slot takes the second's key
     int* k = g_settings.bind.key[a];
@@ -1060,16 +1143,21 @@ static void bind_pad(int a, int p) {
     snack(msg + L".");
 }
 
-bool app_key_capture(int key, bool escape) {
+bool app_key_capture(int key, bool) {
     if (s_cap_action < 0) return false;
     const int a = s_cap_action, i = s_cap_slot;
-    if (escape) s_cap_action = -1;
-    else if (key < 0) snack(L"That key stays the game's own (Esc, F1 to F12). Press another, or Esc to keep the old one.");
+    if (key < 0) snack(L"That key stays the game's own (F1 to F12). Press another, or click elsewhere to keep the old one.");
     else {
         s_cap_action = -1;
         if (g_settings.bind.key[a][i] != key && g_settings.bind.key[a][1 - i] != key) bind_key(a, i, key);
     }
     plat::redraw();
+    return true;
+}
+
+bool app_mouse_capture(int m) {
+    if (s_cap_action < 0) return false;
+    app_key_capture(key_by_mouse(m), false);
     return true;
 }
 
@@ -1112,7 +1200,7 @@ static bool key_chip(int a, int i, Rc r) {
     if (wait) {
         fill(r, col::primary_container, 8);
         stroke(r, col::primary, 8, 2);
-        text(L"Press a key", r.inset(10, 0), F_LABEL_SMALL, col::on_primary_container, A_CENTER);
+        text(L"Key or click", r.inset(6, 0), F_LABEL_SMALL, col::on_primary_container, A_CENTER);
     } else if (k >= 0) {
         stroke(r, col::outline_variant, 8, 1);
         state_layer(r, id, col::on_surface, 8);
@@ -1123,9 +1211,9 @@ static bool key_chip(int a, int i, Rc r) {
         text(L"Add key", r, F_LABEL_SMALL, col::on_surface_variant, A_CENTER);
     }
     if (clicked(id, r)) {
-        s_cap_action = wait ? -1 : a; // a second click: never mind
-        s_cap_slot = i;
         hit = true;
+        if (wait) app_mouse_capture(1); // clicked on while waiting: the left mouse button is the new key
+        else { s_cap_action = a; s_cap_slot = i; }
         request_frame();
     }
     if (!wait && k >= 0) { // the clear button, drawn (and asked) after the chip so it takes its own clicks
@@ -1150,9 +1238,22 @@ static void tab_buttons() {
     const float cx = content_x(), cw = content_w();
     std::vector<std::wstring> dev = {L"Keyboard", L"Controller"};
     if (segmented(ID_BIND_DEV, {cx, 198, segmented_width(dev), 40}, dev, s_bind_dev)) s_cap_action = -1;
-    text(s_bind_dev == 0 ? L"Click a key, then press the new one. Esc keeps the old one."
+    float tw = cw - segmented_width(dev) - 20;
+    if (s_bind_dev == 0) { // the two sets of keys: Modern (WASD and the mouse) and Classic (the game's first keys)
+        const float wm = text_width(L"Modern", F_LABEL) + 48, wc = text_width(L"Classic", F_LABEL) + 48;
+        const bool modern = button_tonal(ID_BIND_MODERN, {cx + cw - wc - 8 - wm, 198, wm, 40}, L"Modern");
+        const bool classic = button_tonal(ID_BIND_CLASSIC, {cx + cw - wc, 198, wc, 40}, L"Classic");
+        if (modern || classic) {
+            bind_keys_preset(g_settings.bind.key, classic);
+            s_cap_action = -1;
+            save();
+            snack(classic ? L"Classic keys: the arrows, Z, X, A, S, Q, W, E, R." : L"Modern keys: WASD, Space and the mouse.");
+        }
+        tw -= wm + wc + 28;
+    }
+    text(s_bind_dev == 0 ? L"Click a slot, then a key or mouse button."
                          : L"Every controller plays with these; the left stick always walks.",
-         {cx + segmented_width(dev) + 20, 198, cw - segmented_width(dev) - 20, 40}, F_BODY_SMALL, col::on_surface_variant);
+         {cx + segmented_width(dev) + 20, 198, tw, 40}, F_BODY_SMALL, col::on_surface_variant);
     // two columns: the d-pad, the face buttons and Start; Select, the shoulders and the sticks (fast-forward: ini only)
     const float y0 = 256, pitch = std::min(40.0f, std::floor((H - kFooterH - 8 - y0) / 9)), colw = (cw - 32) / 2;
     static const int order[2][9] = {{BA_UP, BA_DOWN, BA_LEFT, BA_RIGHT, BA_CROSS, BA_CIRCLE, BA_SQUARE, BA_TRIANGLE, BA_START},
@@ -1214,7 +1315,7 @@ static void page_settings() {
     fill({ix + 8, ty + 45, iw - 16, 3}, col::primary, 1.5f);
 
     bool hw = s.renderer == 1;
-    s_rows = s_tab == 0 ? 8 : s_tab == 1 ? 7 : 6; // Graphics has 8 rows, Display 7
+    s_rows = s_tab == 0 ? 8 : s_tab == 1 ? 9 : 6; // Graphics has 8 rows, Display 9
     switch (s_tab) {
     case 0: {
         std::vector<std::wstring> ren = {L"Hardware", L"Software"};
@@ -1275,12 +1376,17 @@ static void page_settings() {
             s.texture_filter = tv;
             save();
         }
-        if (toggle(ID_HDTEXT,
-                   row(5, L"HD text",
-                       hw ? L"Crisp letters and HUD numbers, whatever the resolution" : L"Needs the hardware renderer",
-                       52, hw),
-                   s.hd_text, hw))
-            save();
+        { // hd_text and font: the game's letters as they were, redrawn smooth (HD), or in the pixel font
+            std::vector<std::wstring> tx = {L"Original", L"HD", L"Pixel"};
+            int xv = !s.hd_text ? 0 : s.font == 1 ? 2 : 1;
+            static const wchar_t* tx_sub[] = {L"The game's letters, as they were", L"Crisp letters and HUD numbers, whatever the resolution",
+                                              L"Every letter in a crisp pixel font (Pixel Operator)"};
+            if (segmented(ID_HDTEXT, row(5, L"Text", hw ? tx_sub[xv] : L"Needs the hardware renderer", segmented_width(tx), hw), tx, xv, hw)) {
+                s.hd_text = xv > 0;
+                s.font = xv == 2 ? 1 : 0;
+                save();
+            }
+        }
         if (toggle(ID_TRUECOLOR,
                    row(6, L"True color", L"Smoother shading, without the PlayStation's dotted pattern", 52, hw),
                    s.true_color, hw))
@@ -1362,7 +1468,7 @@ static void page_settings() {
         }
         if (toggle(ID_WIDESCREEN,
                    row(4, L"Widescreen",
-                       L"A wider 3D view (F4). The HUD stretches and things can pop in at the edges.", 52),
+                       L"A wider 3D view (F4). The HUD stays in the corners; things can pop in at the edges.", 52),
                    s.widescreen))
             save();
 #ifdef __APPLE__ // always on (settings_vsync): shown switched on and locked, the ini value stays as it is
@@ -1377,6 +1483,31 @@ static void page_settings() {
                        L"Frames per second in the top left, next to the game's own rate (Shift+F10)", 52),
                    s.show_fps))
             save();
+        {
+            static const int hud_pct[] = {60, 75, 90, 100};
+            std::vector<std::wstring> hs = {L"60%", L"75%", L"90%", L"100%"};
+            int hv = 1;
+            for (int i = 0; i < 4; i++) if (hud_pct[i] == s.hud_scale) hv = i;
+            if (s.hud_scale != hud_pct[hv]) { hs.push_back(std::to_wstring(s.hud_scale) + L"%"); hv = 4; }
+            if (segmented(ID_HUDSCALE, row(7, L"HUD size", L"Health, ammo and the map, each in its corner",
+                                         segmented_width(hs)), hs, hv) && hv < 4) {
+                s.hud_scale = hud_pct[hv];
+                save();
+            }
+        }
+        {
+            std::vector<std::wstring> hs = {L"Original", L"Modern"};
+            int hv = s.hud_style == 1 ? 1 : 0;
+            if (segmented(ID_HUDSTYLE,
+                          row(8, L"HUD style",
+                              hv ? L"Health above ammo in the corner, the timer on top: crisp pixel art at any size"
+                                 : L"The game's own health, ammo and timer",
+                              segmented_width(hs)),
+                          hs, hv)) {
+                s.hud_style = hv;
+                save();
+            }
+        }
         break;
     }
     case 2: {
@@ -1491,6 +1622,9 @@ static float notes_list(const std::vector<NoteLine>& notes, Rc view, float& scro
 struct OnlineIds { int state = 0; std::wstring key; uint64_t build = 0, disc = 0; } static s_ids; // 0 none, 1 asking, 2 known, 3 failed
 static std::mutex s_ids_mutex;
 static std::string s_code;      // the room code being typed
+static std::string s_name;      // the nickname being typed (its cleaned copy is g_settings.nickname)
+static bool s_name_on = false;  // keys go to the nickname, not the room code
+static bool s_name_read = false; // s_name holds the settings' nickname
 static bool s_list_on;          // the room list runs (online_list_start)
 
 static void online_changed() { plat::post(MSG_ONLINE, 0); }
@@ -1551,13 +1685,17 @@ static void online_tick() {
 
 // the waiting room of the game started in the background: the game sends its state (launcher_link.cpp), the page
 // draws it and sends START and LEAVE back; the launcher hides once the match begins and shows when the game ends
-static bool s_room;
-static RoomView s_rv;
-static std::string s_pick_sent;  // the "battle ..." line the game has, as far as the launcher knows
+static std::string s_rules_sent; // the "rules ..." line the game has, as s_pick_sent
+static unsigned long long s_rules_at;
 
+static std::string s_chat;       // the room's chat line being typed (printable ASCII; room_chat_box)
+static bool s_chat_on = true;    // keys go to it
 static void room_ended() {
     if (!s_room) return;
+    s_chat.clear();
+    s_chat_on = true;
     s_pick_sent.clear(); // a new room's game hears the choice again (the choice itself stays)
+    s_rules_sent.clear();
     s_room = false;
     s_rv = RoomView();
     room_link_close();
@@ -1565,8 +1703,14 @@ static void room_ended() {
 }
 
 static void room_tick() {
-    if (!s_room || !room_link_poll(s_rv)) return;
-    if (s_rv.playing) plat::hide_window(); // the match's window is up
+    if (!s_room) return;
+    if (!room_link_poll(s_rv)) {
+        if (room_chat_new()) plat::redraw(); // a chat line came on its own
+        return;
+    }
+    room_chat_new();
+    if (s_rv.playing) plat::hide_window();      // the match's window is up
+    else if (s_rv.between) plat::show_window(); // a battle is over: the next one is picked here
     if (s_rv.solo && s_rv.playing) s_solo_again = true; // when the battle ends the game ends: the room comes back
     plat::redraw();
 }
@@ -1599,6 +1743,7 @@ static void solo_go() {
     if (!port) { snack(L"The solo room needs a local port, and none could be opened."); return; }
     s_room = true;
     s_rv = RoomView();
+    s_rv.solo = true; // no chat box before its first state line
     s_solo_cpus_sent.clear();
     s_page = 3;
     start({"--solo", "--background", "--control", std::to_string(port)}, false);
@@ -1628,11 +1773,18 @@ static std::wstring map_name(int m) {
     for (const auto& n : kMapNames) if (n.map == m) return n.name;
     return L"Map " + std::to_wstring(m + 1);
 }
+// The game's menus count at most four players (with 5 or 6 the match takes them all, six.cpp), and Battle Hill's
+// Death Match, a two-player map on the disc, is open for 3 to 6 online (six_menu_maps). The game checks the same at
+// START (launcher_link.cpp: launcher_battle_fits).
 static bool map_fits(const BattleCatalog& c, int m, int type, int players) {
     if (m < 0 || m >= (int)c.maps.size()) return false;
     const bool exact = m == 34 || m == 42 || m == 43 || m == 44;
-    for (const auto& r : c.maps[m])
-        if (r.first == kRecordType[type] && (exact ? r.second == players : r.second >= players)) return true;
+    const int want = std::min(players, 4);
+    for (const auto& r : c.maps[m]) {
+        if (r.first != kRecordType[type]) continue;
+        if (m == 0 && r.first == 1 && players <= 6) return true; // Battle Hill's Death Match
+        if (exact ? r.second == want : r.second >= want) return true;
+    }
     return false;
 }
 // the host's battle to its game, again every 2 s (the game may have missed one): it goes with START
@@ -1817,23 +1969,78 @@ static void pick_send(const BattleCatalog& c, int players) {
         s_pick_at = plat::ticks_ms();
     }
 }
+// the host's rules to its game (MatchRules: they go with START), when they change and every 2 s
+static void rules_send(bool now = false) {
+    char line[32];
+    snprintf(line, sizeof line, "rules %d %d %d", std::clamp(g_settings.online_radar, 0, 2), g_settings.online_stats ? 1 : 0,
+             g_settings.online_referee ? 1 : 0);
+    if (now || s_rules_sent != line || plat::ticks_ms() - s_rules_at > 2000) {
+        room_link_send(line);
+        s_rules_sent = line;
+        s_rules_at = plat::ticks_ms();
+    }
+}
+
+// the second row: the host's rules for the match (online_radar, online_stats, online_referee in the ini)
+static void page_rules(Rc r, const RoomView& v) {
+    using namespace ui;
+    if (!v.host) {
+        text(L"The host also decides what the radar shows and whether the player list shows everyone's health and buddies.",
+             {r.x, r.y + 8, r.w, 40}, F_BODY_SMALL, col::on_surface_variant, A_LEFT, true);
+        return;
+    }
+    const float gap = 12, w = (r.w - 3 * gap) / 4;
+    const bool live = v.stage == 4 || v.stage == 3 || v.stage == 2 || v.stage == 1;
+    text(L"Radar", {r.x, r.y, w, 18}, F_LABEL_SMALL, col::on_surface_variant);
+    text(L"Others' health and buddies", {r.x + w + gap, r.y, 2 * w, 18}, F_LABEL_SMALL, col::on_surface_variant);
+    // the order on screen: the default first
+    static const int k_radar[] = {1, 2, 0};
+    std::vector<std::wstring> radar = {L"Map and bases", L"Everything", L"Off"};
+    int rv = 0;
+    for (int i = 0; i < 3; i++) if (k_radar[i] == g_settings.online_radar) rv = i;
+    if (dropdown(ID_BT_RADAR, {r.x, r.y + 20, w, 40}, radar, rv, live)) { g_settings.online_radar = k_radar[rv]; save(); }
+    std::vector<std::wstring> stats = {L"Hidden", L"Shown"};
+    int sv = g_settings.online_stats ? 1 : 0;
+    if (dropdown(ID_BT_STATS, {r.x + w + gap, r.y + 20, w, 40}, stats, sv, live)) { g_settings.online_stats = sv == 1; save(); }
+    // the match server as input referee: off by default (every frame waits for it; a player ~300 ms away is dropped)
+    text(L"Server referee", {r.x + 2 * (w + gap), r.y, w, 18}, F_LABEL_SMALL, col::on_surface_variant);
+    std::vector<std::wstring> referee = {L"Off", L"On"};
+    int fv = g_settings.online_referee ? 1 : 0;
+    if (dropdown(ID_BT_REFEREE, {r.x + 2 * (w + gap), r.y + 20, w, 40}, referee, fv, live)) {
+        g_settings.online_referee = fv == 1;
+        save();
+    }
+    static const wchar_t* const k_radar_sub[] = {L"No radar for anyone", L"The map and every base, not the others' buddies",
+                                                 L"Everything, the others' buddies too"};
+    text(g_settings.online_referee ? L"Referee on: every frame waits for the server, far players get dropped"
+                                   : k_radar_sub[std::clamp(g_settings.online_radar, 0, 2)], {r.x + 3 * (w + gap), r.y + 14, w, 46}, F_BODY_SMALL, col::on_surface_variant, A_LEFT, true);
+    rules_send();
+}
 
 static void page_battle(Rc r, const RoomView& v) {
     using namespace ui;
     text(L"BATTLE", {r.x, r.y, 200, 18}, F_LABEL_SMALL, col::tertiary);
     const BattleCatalog& c = room_battles();
-    if (!v.host) {
-        text(L"The host picks the battle. The game opens straight in it once the host starts.", {r.x, r.y + 26, r.w, 40},
-             F_BODY_SMALL, col::on_surface_variant);
+    if (!(v.between ? v.me == 0 : v.host)) { // the host's choice so far, as its game told the others'
+        std::wstring what = L"The host picks the battle. The game opens straight in it once the host starts.";
+        if (v.pick[0] && v.pick[1] >= 0 && v.pick[1] < 4) {
+            what = std::wstring(kBattleTypes[v.pick[1]]) + L"  \u00B7  " + map_name(v.pick[2]);
+            if (c.have && v.pick[3] >= 0 && v.pick[3] < 5) what += L"  \u00B7  " + plat::from_utf8(c.limits[v.pick[3]]);
+            if (c.have && v.pick[4] >= 0 && v.pick[4] < 25) what += L"  \u00B7  " + plat::from_utf8(c.toys[v.pick[4]]);
+            text(what, {r.x, r.y + 26, r.w, 26}, F_TITLE, col::on_surface);
+            text(L"The host's choice so far.", {r.x, r.y + 56, r.w, 20}, F_BODY_SMALL, col::on_surface_variant);
+            return;
+        }
+        text(what, {r.x, r.y + 26, r.w, 40}, F_BODY_SMALL, col::on_surface_variant);
         return;
     }
     if (!c.have) {
         text(L"Reading the game's battles...", {r.x, r.y + 26, r.w, 20}, F_BODY_SMALL, col::on_surface_variant);
         return;
     }
-    const int players = v.solo ? (s_solo_cpus ? 1 + s_solo_cpus : 2) : std::max(2, v.count);
+    const int players = v.solo ? (s_solo_cpus ? 1 + s_solo_cpus : 2) : std::max(2, v.between ? v.players : v.count);
     const float gap = 12, w = (r.w - 3 * gap) / 4;
-    const bool live = v.stage == 4 || v.stage == 3 || v.stage == 2 || v.stage == 1 || v.stage == 8;
+    const bool live = v.stage == 4 || v.stage == 3 || v.stage == 2 || v.stage == 1 || v.stage == 8 || v.between;
     const auto label = [&](int i, const wchar_t* s) { text(s, {r.x + i * (w + gap), r.y + 22, w, 18}, F_LABEL_SMALL, col::on_surface_variant); };
     label(0, L"Type");
     label(1, L"Map");
@@ -1867,11 +2074,53 @@ static void page_battle(Rc r, const RoomView& v) {
     pick_send(c, players);
 }
 
+// The room's chat: the last lines that fit (quick chat too), and a box to type in (focused while the room shows;
+// Enter or Send says it). Names as the room has them, in their seat's colour.
+static const size_t kChatMost = 80;
+// the game passes chat on from the waiting room (its stages 3, 4 and 8) and between battles
+static bool chat_live(const RoomView& v) { return !v.solo && (v.stage == 3 || v.stage == 4 || v.stage == 8 || v.between); }
+static void chat_send() {
+    if (s_chat.empty() || !chat_live(s_rv)) return; // not now: the line stays in the box
+    room_link_send(("chat " + s_chat).c_str());
+    s_chat.clear();
+}
+static void room_chat_box(Rc r, const RoomView& v, const u32* team) {
+    using namespace ui;
+    fill(r, col::surface_high, 12);
+    const float ih = 32, lh = 18;
+    const Rc in = {r.x + 8, r.b() - ih - 8, r.w - 16 - 96, ih};
+    const auto& said = room_chat();
+    const int fit = std::max(0, (int)((in.y - 4 - (r.y + 6)) / lh));
+    if (said.empty())
+        text(L"Chat with the room: type here, Enter sends. The quick chat buttons say it too.", {r.x + 14, r.y + 6, r.w - 28, lh},
+             F_BODY_SMALL, col::on_surface_variant);
+    const int first = std::max(0, (int)said.size() - fit);
+    for (int i = first; i < (int)said.size(); i++) {
+        const RoomChat& c = said[i];
+        const float y = r.y + 6 + (i - first) * lh;
+        std::wstring who = c.player == v.me ? L"You" : !v.name[c.player].empty() ? plat::from_utf8(v.name[c.player])
+                                                     : L"Player " + std::to_wstring(c.player + 1);
+        who += L":";
+        const float ww = text_width(who, F_LABEL) + 8;
+        text(who, {r.x + 14, y, ww, lh}, F_LABEL, team[c.player % 6]);
+        text(plat::from_utf8(c.text), {r.x + 14 + ww, y, r.w - 28 - ww, lh}, F_BODY_SMALL,
+             c.kind ? col::on_surface_variant : col::on_surface);
+    }
+    if (clicked(ID_ONL_CHAT, in)) s_chat_on = true;
+    fill(in, col::surface_highest, 8);
+    if (s_chat_on) stroke(in, col::primary, 8, 2);
+    const bool typed = !s_chat.empty() || s_chat_on;
+    text(typed ? plat::from_utf8(s_chat) + (s_chat_on ? L"|" : L"") : L"Say something", {in.x + 12, in.y, in.w - 24, in.h},
+         F_BODY, typed ? col::on_surface : col::on_surface_variant);
+    if (button_tonal(ID_ONL_SEND, {in.r() + 8, in.y, 88, ih}, L"Send", 0, !s_chat.empty() && chat_live(v))) chat_send();
+}
+
 static void page_room() {
     using namespace ui;
     const float cx = content_x(), cw = content_w();
     const RoomView& v = s_rv;
-    Rc rc = {cx, 132, cw, H - kFooterH - 132 - 16};
+    const float top = v.solo ? 132 : 44; // online: no page header, so the chat fits below the buttons
+    Rc rc = {cx, top, cw, H - kFooterH - top - 16};
     fill(rc, col::surface_container, 16);
     const std::wstring kind = v.solo ? L"SOLO" : v.quick ? L"QUICK MATCH" : v.host ? L"YOUR ROOM" : L"WAITING ROOM";
     text(kind, {rc.x + 24, rc.y + 20, 300, 18}, F_LABEL_SMALL, col::tertiary);
@@ -1899,9 +2148,15 @@ static void page_room() {
     case 7: status = v.error.empty() ? std::wstring(L"The room is gone.") : plat::from_utf8(v.error); break;
     default: status = !v.heard ? L"Starting the game in the background..." : v.playing ? L"Match in progress." : L"Starting the match..."; break;
     }
+    if (v.between) status = v.me == 0 ? L"Battle over. Pick the next one, or leave." : L"Battle over. Waiting for the host's next battle.";
     text(status, {rc.x + 24, rc.y + 90, rc.w - 48, 22}, F_BODY, v.stage == 7 ? col::error : col::on_surface_variant);
 
-    // the players: a seat each, the room's size (solo: you and the computer teams, as many as chosen)
+    // the players: a seat each, the room's size (solo: you and the computer teams, as many as chosen; between
+    // battles: the session's players, as they came in)
+    if (v.between) {
+        text(std::to_wstring(v.players) + L" players in the session" + (v.me == 0 ? L": you are the host." : L"."),
+             {rc.x + 24, rc.y + 130, rc.w - 48, 22}, F_BODY, col::on_surface_variant);
+    }
     static const u32 kTeam[] = {col::primary, col::tertiary, 0xFFFFB4AB, col::success, 0xFFE0B0FF, 0xFFFFCC80};
     if (v.solo) {
         static const std::vector<std::wstring> kCpus = {L"As the map holds", L"1", L"2", L"3"};
@@ -1911,36 +2166,37 @@ static void page_room() {
         const int cpus = s_solo_cpus ? s_solo_cpus : 3;
         const float sw = (rc.w - 48 - 3 * 10) / 4;
         for (int k = 0; k < 4; k++) {
-            Rc st = {rc.x + 24 + k * (sw + 10), rc.y + 130, sw, 96};
+            Rc st = {rc.x + 24 + k * (sw + 10), rc.y + 130, sw, 64}; // as tall as a room's seats: BATTLE starts below
             const bool on = k <= cpus;
             fill(st, on ? col::surface_high : col::surface_low, 12);
             if (on) fill({st.x, st.y, 6, st.h}, kTeam[k], 3);
-            text(k == 0 ? L"You" : on ? L"Computer" : L"Empty", {st.x + 16, st.y + 12, st.w - 24, 20}, F_LABEL,
+            text(k == 0 ? L"You" : on ? L"Computer" : L"Empty", {st.x + 16, st.y + 10, st.w - 24, 20}, F_LABEL,
                  on ? col::on_surface : col::on_surface_variant);
             text(k == 0 ? L"Player 1" : on && !s_solo_cpus ? L"If the map holds it" : on ? L"Full strength" : L"",
-                 {st.x + 16, st.y + 38, st.w - 24, 20}, F_BODY_SMALL, col::on_surface_variant);
+                 {st.x + 16, st.y + 34, st.w - 24, 20}, F_BODY_SMALL, col::on_surface_variant);
         }
     }
     const int seats = std::clamp(v.slots, 2, 6);
     const float sw = (rc.w - 48 - (seats - 1) * 10) / seats;
-    for (int k = 0; k < seats && !v.solo; k++) {
-        Rc s = {rc.x + 24 + k * (sw + 10), rc.y + 130, sw, 96};
+    for (int k = 0; k < seats && !v.solo && !v.between; k++) {
+        Rc s = {rc.x + 24 + k * (sw + 10), rc.y + 130, sw, 64};
         const int st = v.slot[k];
         fill(s, st ? col::surface_high : col::surface_low, 12);
         if (st) fill({s.x, s.y, 6, s.h}, kTeam[k], 3);
-        text(L"P" + std::to_wstring(k + 1) + (k == v.me && st ? L"  (you)" : L""), {s.x + 16, s.y + 12, s.w - 24, 20}, F_LABEL,
+        const std::wstring who = st && !v.name[k].empty() ? plat::from_utf8(v.name[k]) : L"P" + std::to_wstring(k + 1);
+        text(who + (k == v.me && st ? L"  (you)" : L""), {s.x + 16, s.y + 10, s.w - 24, 20}, F_LABEL,
              st ? col::on_surface : col::on_surface_variant);
         static const wchar_t* const kState[] = {L"Empty", L"Joining...", L"In", L"Ready"};
-        text(k == 0 && st ? L"Host" : kState[std::clamp(st, 0, 3)], {s.x + 16, s.y + 38, s.w - 24, 20}, F_BODY_SMALL,
-             st == 3 || (k == 0 && st) ? col::success : col::on_surface_variant);
-        if (st && k != v.me && v.ping[k] >= 0)
-            text(std::to_wstring(v.ping[k]) + L" ms", {s.x + 16, s.y + 62, s.w - 24, 20}, F_BODY_SMALL, col::on_surface_variant);
+        std::wstring state = k == 0 && st ? L"Host" : kState[std::clamp(st, 0, 3)];
+        if (st && k != v.me && v.ping[k] >= 0) state += L"  \u00B7  " + std::to_wstring(v.ping[k]) + L" ms";
+        text(state, {s.x + 16, s.y + 34, s.w - 24, 20}, F_BODY_SMALL, st == 3 || (k == 0 && st) ? col::success : col::on_surface_variant);
     }
 
-    page_battle({rc.x + 24, rc.y + 244, rc.w - 48, 90}, v);
+    page_battle({rc.x + 24, rc.y + 206, rc.w - 48, 82}, v);
+    page_rules({rc.x + 24, rc.y + 294, rc.w - 48, 60}, v);
 
     // quick chat, START (the host), LEAVE
-    const float by = rc.y + 346;
+    const float by = rc.y + 362;
     static const wchar_t* const kEmote[] = {L"GG", L"Wait", L"Go!", L"Thanks"};
     float ex = rc.x + 24;
     for (int i = 0; i < 4; i++) {
@@ -1957,18 +2213,45 @@ static void page_room() {
         s_solo_again = false;
         room_link_send("leave");
     }
-    if (v.host && button_filled(ID_ONL_START, {rc.r() - 24 - lw - 12 - 140, by, 140, 40}, v.solo ? L"Start battle" : L"Start match", ic::play, v.can_start && v.stage == 4)) {
+    if (v.between && v.me == 0) { // the session goes on: the next battle, in every player's game at once
+        if (button_filled(ID_ONL_START, {rc.r() - 24 - lw - 12 - 140, by, 140, 40}, L"Next battle", ic::play,
+                          s_pick_sent.compare(0, 7, "battle ") == 0 && s_pick_sent != "battle off")) {
+            room_link_send(s_pick_sent.c_str());
+            room_link_send("next");
+        }
+    } else if (v.host && !v.between &&
+               button_filled(ID_ONL_START, {rc.r() - 24 - lw - 12 - 140, by, 140, 40}, v.solo ? L"Start battle" : L"Start match", ic::play, v.can_start && v.stage == 4)) {
+        pick_send(room_battles(), std::max(2, v.count)); // the battle for the room as it is now (someone may just have come)
+        rules_send(true);
         if (v.solo) room_link_send(("cpus " + std::to_string(s_solo_cpus ? s_solo_cpus : -1)).c_str());
         if (!s_pick_sent.empty()) room_link_send(s_pick_sent.c_str()); // the battle first: it goes with START
         room_link_send("start");
     }
-    text(v.solo ? L"The game window opens when the battle starts, and this room comes back when it ends."
-                : L"The game window opens when the match starts, and this page comes back when it ends.",
-         {rc.x + 24, rc.b() - 40, rc.w - 48, 20}, F_BODY_SMALL, col::on_surface_variant);
+    if (v.solo) {
+        text(L"The game window opens when the battle starts, and this room comes back when it ends.",
+             {rc.x + 24, rc.b() - 40, rc.w - 48, 20}, F_BODY_SMALL, col::on_surface_variant);
+        return;
+    }
+    room_chat_box({rc.x + 24, by + 52, rc.w - 48, rc.b() - 16 - (by + 52)}, v, kTeam);
 }
 
 void app_char(wchar_t c) {
+    if (s_page == 3 && s_room && !s_rv.solo) { // the room's chat (the game runs in the background meanwhile)
+        if (!s_chat_on) return;
+        if (c == L'\b') { if (!s_chat.empty()) s_chat.pop_back(); }
+        else if (c >= L' ' && c <= L'~' && s_chat.size() < kChatMost && !(c == L' ' && s_chat.empty())) s_chat += (char)c;
+        plat::redraw();
+        return;
+    }
     if (s_page != 3 || s_game) return;
+    if (s_name_on) { // the nickname: printable ASCII, saved as it is typed
+        if (c == L'\b') { if (!s_name.empty()) s_name.pop_back(); }
+        else if (c >= L' ' && c <= L'~' && (int)s_name.size() < NICKNAME_MAX && !(c == L' ' && s_name.empty())) s_name += (char)c;
+        g_settings.nickname = settings_nickname(s_name);
+        save();
+        plat::redraw();
+        return;
+    }
     if (c == L'\b') { if (!s_code.empty()) s_code.pop_back(); }
     else {
         const char u = (char)towupper(c);
@@ -1980,10 +2263,9 @@ void app_char(wchar_t c) {
 
 static void page_online() {
     using namespace ui;
-    if (s_room) { // the waiting room of the game started from here
-        plat::text_input(false);
+    if (s_room) { // the waiting room of the game started from here (online: the chat takes the keys)
+        plat::text_input(!s_rv.solo && s_chat_on);
         if (s_rv.solo) page_header(L"Solo", L"A battle of your choice against computer teams.");
-        else page_header(L"Online", L"Up to six players over the internet.");
         page_room();
         return;
     }
@@ -2017,15 +2299,25 @@ static void page_online() {
     const float ky = mc.y + 94, lw = text_width(L"Got a code? Type it:", F_BODY) + 16;
     text(L"Got a code? Type it:", {mc.x + 20, ky, lw, 40}, F_BODY, col::on_surface_variant);
     const float kx = mc.x + 20 + lw;
+    if (clicked(ID_ONL_CODE, {kx, ky, 5 * 36, 40})) s_name_on = false;
     for (int i = 0; i < 5; i++) {
         Rc b = {kx + i * 36, ky, 32, 40};
         const bool cur = (int)s_code.size() == i;
         fill(b, col::surface_highest, 8);
-        if (cur && ready) stroke(b, col::primary, 8, 2);
+        if (cur && ready && !s_name_on) stroke(b, col::primary, 8, 2);
         if (i < (int)s_code.size()) text(std::wstring(1, (wchar_t)s_code[i]), b, F_TITLE, col::on_surface, A_CENTER);
     }
     if (button_filled(ID_ONL_JOIN, {kx + 5 * 36 + 10, ky, 96, 40}, L"Join", 0, ready && server && s_code.size() == 5))
         online_go({"--code", s_code});
+    // the nickname the other players see (the game's player list, the waiting room): click, then type
+    if (!s_name_read) { s_name = g_settings.nickname; s_name_read = true; }
+    const Rc nb = {mc.r() - 20 - 200, ky, 200, 40};
+    if (clicked(ID_ONL_NAME, nb)) s_name_on = true;
+    fill(nb, col::surface_highest, 8);
+    if (s_name_on && !s_game) stroke(nb, col::primary, 8, 2);
+    const bool typed = !s_name.empty() || s_name_on;
+    text(typed ? plat::from_utf8(s_name) + (s_name_on ? L"|" : L"") : L"Your name", {nb.x + 14, nb.y, nb.w - 28, nb.h},
+         F_BODY, typed ? col::on_surface : col::on_surface_variant);
 
     // the server's listed rooms
     Rc lc = {cx, 292, cw, H - kFooterH - 292 - 16};
@@ -2772,7 +3064,10 @@ static void dlg_test() {
     dlg_choose(which);
 }
 
+static bool hud_key_nav(int key);
+
 bool app_key_nav(int key) {
+    if (hud_key_nav(key)) return true;
     if (!s_dlg) return false;
     s_dlg_keys = true;
     if (key == NK_NEXT) s_dlg_focus = (s_dlg_focus + 1) % 3; // the focus stays in the pop-up
@@ -2865,10 +3160,140 @@ static void update_dialog() {
     if (chosen >= 0) dlg_choose(chosen);
 }
 
+// ---------------------------------------------------------------- the first start's HUD pop-up
+// hud_style, hud_scale and font start as the game always looked (original HUD, 100%, its own letters); the first
+// time the launcher opens (hud_asked = false in the ini, also for a player who had an older version) it shows the
+// modern HUD once and asks. "Use the new HUD" sets hud_style = modern at 75% (Settings, Display: HUD style and HUD
+// size change it back); "Keep the original" and Esc leave everything as it is. Either way hud_asked is saved, so it
+// asks only once. It waits while the update pop-up is open. The preview is made only of what the port draws itself
+// (hud_preview.inc, from tools/hud_preview.py): its pixel art and digits on a plain backdrop, no picture of the game.
+#include "hud_preview.inc"
+enum { HUD_KEEP, HUD_USE };
+static bool s_hud;                  // open
+static bool s_hud_keys;             // the keyboard was used: the focus ring shows
+static int s_hud_focus = HUD_USE;
+static Uint64 s_hud_since;          // as s_dlg_since: a click in its first half second is not taken
+
+static void hud_unpack(const u32* rle, size_t n, int w, int h, std::vector<u32>& out) {
+    out.assign((size_t)w * h, 0);
+    size_t at = 0;
+    for (size_t i = 0; i + 1 < n && at < out.size(); i += 2)
+        for (u32 k = 0; k < rle[i] && at < out.size(); k++) out[at++] = rle[i + 1];
+}
+
+// the preview: a 16:9 backdrop (grass in two shades) with the pieces where hud_modern_overlays puts them, at 2x
+static const ui::Picture& hud_preview() {
+    static ui::Picture p;
+    if (!p.rgba.empty()) return p;
+    const int W = 480, H = 270, K = 2, margin = 12;
+    std::vector<u32> left, top;
+    hud_unpack(k_hud_left, sizeof k_hud_left / sizeof *k_hud_left, k_hud_left_w, k_hud_left_h, left);
+    hud_unpack(k_hud_top, sizeof k_hud_top / sizeof *k_hud_top, k_hud_top_w, k_hud_top_h, top);
+    std::vector<u32> px((size_t)W * H);
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            const bool tile = ((x / 24) + (y / 24)) & 1; // a field of grass tiles, darker towards the edges
+            const float dx = (x - W / 2.0f) / W, dy = (y - H / 2.0f) / H, v = 1.0f - 0.9f * (dx * dx + dy * dy);
+            const int r = (int)((tile ? 58 : 50) * v), g = (int)((tile ? 112 : 100) * v), b = (int)((tile ? 52 : 46) * v);
+            px[(size_t)y * W + x] = 0xFF000000u | (u32)b << 16 | (u32)g << 8 | (u32)r;
+        }
+    auto put = [&](const std::vector<u32>& s, int sw, int sh, int x0, int y0) {
+        for (int y = 0; y < sh; y++)
+            for (int x = 0; x < sw; x++) {
+                const u32 c = s[(size_t)y * sw + x], a = c >> 24;
+                if (!a || x0 + x < 0 || y0 + y < 0 || x0 + x >= W || y0 + y >= H) continue;
+                u32& o = px[(size_t)(y0 + y) * W + x0 + x];
+                u32 m = 0xFF000000u;
+                for (int k = 0; k < 24; k += 8) m |= (((c >> k) & 255) * a + ((o >> k) & 255) * (255 - a)) / 255 << k;
+                o = m;
+            }
+    };
+    put(left, k_hud_left_w, k_hud_left_h, margin - 4, H - margin - k_hud_left_h + 3);
+    put(top, k_hud_top_w, k_hud_top_h, (W - k_hud_top_w) / 2, margin - 2);
+    p.w = W * K;
+    p.h = H * K;
+    p.rgba.resize((size_t)p.w * p.h);
+    for (int y = 0; y < p.h; y++)
+        for (int x = 0; x < p.w; x++) p.rgba[(size_t)y * p.w + x] = px[(size_t)(y / K) * W + x / K];
+    return p;
+}
+
+static void hud_dialog_open() {
+    s_hud = true;
+    s_hud_keys = false;
+    s_hud_focus = HUD_USE;
+    s_hud_since = SDL_GetTicks();
+    s_cap_action = -1;
+    ui::close_popup();
+    plat::redraw();
+}
+
+static void hud_choose(int which) {
+    if (SDL_GetTicks() - s_hud_since < 500) return;
+    s_hud = false;
+    g_settings.hud_asked = true;
+    if (which == HUD_USE) {
+        g_settings.hud_style = 1;
+        g_settings.hud_scale = 75;
+    }
+    save();
+    if (which == HUD_USE) snack(L"The new HUD is on. Settings, Display: HUD style and HUD size change it.");
+    plat::redraw();
+}
+
+static bool hud_key_nav(int key) {
+    if (!s_hud || s_dlg) return false;
+    s_hud_keys = true;
+    if (key == NK_NEXT || key == NK_PREV) s_hud_focus = 1 - s_hud_focus;
+    else if (key == NK_LEFT) s_hud_focus = HUD_KEEP;
+    else if (key == NK_RIGHT) s_hud_focus = HUD_USE;
+    else if (key == NK_CHOOSE) hud_choose(s_hud_focus);
+    else if (key == NK_BACK) hud_choose(HUD_KEEP);
+    plat::redraw();
+    return true;
+}
+
+static void hud_dialog() {
+    using namespace ui;
+    const bool open = s_hud && !s_dlg;
+    const float t = anim(ID_HUD, open ? 1.0f : 0.0f, open ? 14.0f : 1000.0f);
+    if (!open) return;
+    const float pad = 24, dw = std::min(560.0f, W - 48), nw = dw - 2 * pad, ph = std::round(nw * 9 / 16);
+    const std::wstring body = L"Health, ammo and the timer redrawn as crisp pixel art that stays sharp on today's screens, "
+                              L"health above ammo in the bottom-left corner, a bit smaller (75%). You can switch back "
+                              L"any time in Settings, Display.";
+    const float bh = text_height(body, F_BODY, nw);
+    const float dh = pad + 30 + 16 + ph + 16 + bh + 24 + 40 + pad;
+    const Rc d = {std::round((W - dw) / 2), std::round((H - dh) / 2 + (1 - t) * 24), dw, dh};
+    fill({0, 0, W, H}, col::alpha(0xFF000000, 0.32f * t));
+    modal_drawing(true);
+    fill(d, col::surface_high, 28);
+    float y = d.y + pad;
+    text(L"Try the new HUD?", {d.x + pad, y, nw, 30}, F_TITLE_LARGE, col::on_surface, A_CENTER);
+    y += 30 + 16;
+    image(hud_preview(), {d.x + pad, y, nw, ph}, 12);
+    y += ph + 16;
+    text(body, {d.x + pad, y, nw, bh}, F_BODY, col::on_surface_variant, A_LEFT, true);
+    y += bh + 24;
+    const std::wstring keep = L"Keep the original", use = L"Use the new HUD";
+    const Rc ru = {d.r() - pad - (text_width(use, F_LABEL) + 48), y, text_width(use, F_LABEL) + 48, 40};
+    const Rc rk = {ru.x - 8 - (text_width(keep, F_LABEL) + 24), y, text_width(keep, F_LABEL) + 24, 40};
+    int chosen = -1;
+    if (button_text(ID_HUD_KEEP, rk, keep)) chosen = HUD_KEEP;
+    if (button_filled(ID_HUD_USE, ru, use)) chosen = HUD_USE;
+    if (s_hud_keys) {
+        const Rc focus = s_hud_focus == HUD_KEEP ? rk : ru;
+        stroke(focus.inset(-3, -3), col::secondary, focus.h / 2 + 3, 3);
+    }
+    modal_drawing(false);
+    if (chosen < 0 && in.escape) chosen = HUD_KEEP;
+    if (chosen >= 0) hud_choose(chosen);
+}
+
 static void draw() {
     if (!ui::begin_frame()) return;
     pics_tick({});   // the maps' pictures, made once a launcher run
-    ui::set_modal(s_dlg || s_picker);
+    ui::set_modal(s_dlg || s_picker || s_hud);
     if (s_page != 1 || s_tab != 4) s_cap_action = -1; // the Buttons tab was left while a key slot waited
     nav();
     if (s_page == 0) page_play();
@@ -2878,6 +3303,7 @@ static void draw() {
     else if (s_page == 5) page_editor();
     else page_notes();
     footer();
+    hud_dialog();
     ui::modal_drawing(true);
     picker_draw();
     ui::modal_drawing(false);
@@ -3039,6 +3465,13 @@ void app_shots(const std::wstring& dir) { // dir ends in the separator
     s_version = had;
     dlg_close();
     s_update_raw_tag.clear();
+    // the first start's HUD pop-up, and with its focus ring
+    s_update = UPD_IDLE;
+    hud_dialog_open();
+    ui::snapshot(dir + L"launcher_hud_dialog.png", draw, 3);
+    s_hud_keys = true;
+    ui::snapshot(dir + L"launcher_hud_dialog_focus.png", draw, 3);
+    s_hud = false;
     s_update_notes.clear();
     s_update = UPD_IDLE;
     // TB_UPDATE_LIVE: also ask GitHub for real (the same request the launcher makes when it opens)
@@ -3159,6 +3592,7 @@ void app_start() {
         update_cleanup(s_dir); // what an interrupted install left
         if (g_settings.check_updates || s_update_auto) check_updates(true);
     }
+    if (!g_settings.hud_asked) hud_dialog_open();
 }
 
 void app_draw() { draw(); }
@@ -3189,6 +3623,11 @@ void app_activated() {
 
 void app_key_enter() {
     if (s_dlg) { app_key_nav(NK_CHOOSE); return; } // the update pop-up's focused button
+    if (s_page == 3 && s_room) { // the room: Enter says the chat line
+        if (s_chat_on && !s_rv.solo) chat_send();
+        plat::redraw();
+        return;
+    }
     if (s_page == 3) { // the ONLINE page: Enter joins the room whose code is typed
         if (!s_room && s_code.size() == 5 && s_disc.state == 1 && !g_settings.match_server.empty()) online_go({"--code", s_code});
         return;

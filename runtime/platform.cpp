@@ -59,7 +59,28 @@ void plat_error_box(const char* s) { MessageBoxA(nullptr, s, "Team Buddies", MB_
 void plat_exit(int code) { ExitProcess(code); }
 bool plat_focused() { return s_focus; }
 bool plat_key(int k) {
+    if (const int m = key_mouse(k)) { // a button: only while the pointer is over the picture (not the title bar)
+        POINT p;
+        RECT r;
+        if (m > 5 || !GetCursorPos(&p) || WindowFromPoint(p) != s_hwnd || !ScreenToClient(s_hwnd, &p) ||
+            !GetClientRect(s_hwnd, &r) || !PtInRect(&r, p))
+            return false;
+        int vk = key_info(k).vk; // the left and right buttons as the system has them (swapped for left-handed use)
+        if (GetSystemMetrics(SM_SWAPBUTTON) && (vk == VK_LBUTTON || vk == VK_RBUTTON)) vk = vk == VK_LBUTTON ? VK_RBUTTON : VK_LBUTTON;
+        return (GetAsyncKeyState(vk) & 0x8000) != 0;
+    }
     return k >= 0 && k < KEY_COUNT && (GetAsyncKeyState(key_info(k).vk) & 0x8000) != 0;
+}
+
+bool plat_mouse(int& x, int& y, bool& left) {
+    POINT pt;
+    RECT r;
+    if (!s_focus || !s_hwnd || !GetCursorPos(&pt) || !ScreenToClient(s_hwnd, &pt) || !GetClientRect(s_hwnd, &r)) return false;
+    if (pt.x < 0 || pt.y < 0 || pt.x >= r.right || pt.y >= r.bottom) return false; // not over the picture
+    x = pt.x;
+    y = pt.y;
+    left = (GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000) != 0;
+    return true;
 }
 
 static void resize_swapchain();
@@ -125,6 +146,14 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (!(l & (1 << 30)) && w >= VK_F1 && w <= VK_F12) hotkey((int)(w - VK_F1) + 1, GetKeyState(VK_SHIFT) < 0);
         return 0;
     case WM_CHAR: online_menu_char((u32)w, (l & (1 << 30)) != 0); return 0; // the host address (online_menu.cpp)
+    case WM_MOUSEWHEEL: { // whole notches; a precise touchpad's small steps add up to them
+        static int acc = 0;
+        acc += GET_WHEEL_DELTA_WPARAM(w);
+        const int n = acc / WHEEL_DELTA;
+        acc -= n * WHEEL_DELTA;
+        platform_mouse_wheel(n);
+        return 0;
+    }
     }
     return DefWindowProc(h, m, w, l);
 }
@@ -155,7 +184,7 @@ static bool s_show_exact; // the picture is already at its size in the window: s
 static ID3D11PixelShader* s_ps_overlay;   // the chips over the picture
 static ID3D11BlendState* s_blend_premul;
 struct OverlayTex { ID3D11Texture2D* tex; ID3D11ShaderResourceView* srv; int w, h; unsigned version; };
-static OverlayTex s_ov[3];                // the FPS counter, the notices, the ping
+static OverlayTex s_ov[7];                // the modern HUD (3), the FPS counter, the notices, the ping, the pause menu
 const char* present_backend() { return "DX11"; }
 // The FPS counter's GPU time: two timestamp queries around everything drawn between two presents, read back a
 // few frames later without waiting for the GPU. -1 until a frame was read (or the driver has no such queries).
@@ -599,9 +628,13 @@ bool d3d_show(ID3D11ShaderResourceView* srv, float u0, float v0, float u1, float
         ID3D11ShaderResourceView* none = nullptr;
         s_ctx->PSSetShaderResources(0, 1, &none);
     }
-    draw_overlay(fps_overlay(wh), s_ov[0]);
-    draw_overlay(notice_overlay(ww, wh), s_ov[1]);
-    draw_overlay(ping_overlay(ww, wh), s_ov[2]);
+    const FpsOverlay* hud[3] = {};
+    hud_modern_overlays(ww, wh, hud);
+    for (int i = 0; i < 3; i++) draw_overlay(hud[i], s_ov[i]);
+    draw_overlay(fps_overlay(wh), s_ov[3]);
+    draw_overlay(notice_overlay(ww, wh), s_ov[4]);
+    draw_overlay(ping_overlay(ww, wh), s_ov[5]);
+    draw_overlay(online_pause_overlay(ww, wh), s_ov[6]);
     if (s_reshow ? s_reshow_shot : shot_due()) capture_backbuffer();
     gpu_timer_end();
     LARGE_INTEGER p0, p1;
@@ -763,6 +796,12 @@ void platform_show_window() {
         s_full_mode = g_settings.display;
         set_fullscreen(true);
     }
+}
+
+void platform_hide_window() {
+    if (!s_hwnd) return;
+    if (g_settings.display != DISPLAY_WINDOW) set_fullscreen(false); // it comes back as it was (platform_show_window)
+    ShowWindow(s_hwnd, SW_HIDE);
 }
 
 void platform_hold_frame() {

@@ -32,24 +32,28 @@ The launcher's Settings page writes these; the file can also be edited by hand.
 | Key | Values |
 |---|---|
 | `renderer` | `hardware` (upscaled: Direct3D 11 on Windows, Vulkan on Linux and macOS) or `software` (original 1x) |
-| `resolution_scale` | 1–8 (internal resolution multiplier; above the window's size it is averaged down, like supersampling), or `screen`: the smallest that fills the picture on your screen (in a window, the window's, as it resizes) |
+| `resolution_scale` | 1–8 (internal resolution multiplier; above the window's size it is averaged down, like supersampling), or `screen` (default): the smallest that fills the picture on your screen (in a window, the window's, as it resizes) |
 | `anti_aliasing` | `off`, `fxaa`, `msaa2x`/`4x`/`8x` (polygon edges), `ssaa2x`/`4x`/`8x` (edges and textures) (hardware renderer, F1) |
 | `display` | `window`, `borderless`, `fullscreen` (exclusive) |
-| `window_width`, `window_height` | window size for `display = window` |
+| `window_width`, `window_height` | window size for `display = window` (default 1600 × 900; a window larger than the screen opens smaller, in the same shape) |
 | `fullscreen_resolution` | `desktop` or `WIDTHxHEIGHT` (e.g. `1920x1080`): the screen's mode for `display = fullscreen`, at the desktop's refresh rate when the monitor has it at that size; a size the monitor lacks keeps the desktop's |
 | `vsync` | `true` / `false` (always on under macOS) |
 | `show_fps` | `true` / `false`: an FPS counter in the top-left corner (Shift+F10), one small line like `VULKAN 144FPS 6.94MS RAM 718MB`: what draws the picture (`DX11`, `VULKAN` or `SOFTWARE`), the frames shown per second (in-between frames included), the time one frame takes and the game's memory; `GPU` (its time for a frame) and `VRAM` where the system reports them |
 | `show_ping` | `true` / `false`: online, the other players' ping in the top-right corner (see Online play) |
 | `frame_rate` | `original` (gameplay runs at 30), a rate such as `60`, `120`, `144`, `240` (up to 500), or `monitor` (its refresh rate): in-between frames are drawn, the game keeps its speed; with `vsync` at most the monitor's rate (hardware renderer, F10) |
 | `frame_rate_low_latency` | `true`: with in-between frames, the picture one refresh less behind (default `false`) |
-| `aspect` | `4:3`, `16:9`, `wide` (the window's shape), `stretch`, `pixels` (whole-number scaling) |
-| `widescreen_hack` | widens the 3D view (to 16:9, or to the window's shape with `aspect = wide`); use it with `aspect = 16:9` or `wide`: with `stretch` in a 4:3 window the 3D looks squeezed |
+| `aspect` | `4:3`, `16:9` (default), `wide` (the window's shape), `stretch`, `pixels` (whole-number scaling) |
+| `widescreen_hack` | widens the 3D view (to 16:9, or to the window's shape with `aspect = wide`); use it with `aspect = 16:9` or `wide`: with `stretch` in a 4:3 window the 3D looks squeezed (default `true`; the HUD stays in the screen's corners, see `widescreen_2d`) |
 | `widescreen_2d` | with `widescreen_hack`: screens without 3D stay 4:3, the HUD keeps its width (default `true`) |
+| `hud_style` | `original` (default): the game's own HUD; `modern`: health above ammo in the bottom-left corner and the timer at the top, redrawn as crisp pixel art (digits in the Pixel Operator font) at a whole number of screen pixels (hardware renderer, with `widescreen_2d`) |
+| `hud_scale` | the battle HUD's size in percent, 50–100 (default `100`, the original): health, ammo, the map and the timer get smaller towards their own corner or edge (hardware renderer, with `widescreen_2d`) |
+| `hud_asked` | `false` (default): the launcher shows the modern HUD once when it opens and asks whether to turn it on (`hud_style = modern`, `hud_scale = 75`); it then writes `true` |
 | `pgxp` | steadier 3D: corners between pixels, textures in perspective (default `true`; hardware renderer) |
 | `texture_filtering` | `off` (original texels), `bilinear` (small sprites such as text stay sharp), `xbr` (pixel art redrawn with smooth edges; heavy above 4x resolution), `ai` (`xbr`, and menus, pictures and sprites redrawn by a small neural network on the CPU; `xbr` until each one is ready) (F7) |
 | `xbr_cache_mb` | MB of video memory keeping what `xbr`/`ai` redrew (default `64`; `0` = off, `ai` works as `xbr`) |
 | `ai_disk_cache_mb` | MB of disk for the pictures `texture_filtering = ai` has redrawn, kept in `aicache\` so they show at once next time (default `-1` = no limit, it only stops when the disk has under 1 GB free; a number = at most that many MB; `0` = off). Deleting the folder is safe; the launcher's Graphics tab shows its size and empties it (Clear) |
 | `ai_disk_cache_clear` | `true`: the game empties `aicache\` once when it starts, then sets this back to `false` |
+| `font` | `game` (default): the game's own letters; `pixel`: the game's letters (menus, briefings, the HUD) drawn in the Pixel Operator Bold pixel font (CC0, `licenses/PixelOperator.txt`), in the game's colours (with `hd_text`, hardware renderer; the launcher's Graphics tab: Text) |
 | `hd_text` | the game's letters and HUD numbers redrawn from smooth high-resolution reconstructions (default `true`; hardware renderer) |
 | `fmv_filter` | `sharp`: movies deblocked and scaled with sharp edges (default), or `off` (hardware renderer) |
 | `true_color` | render without the PS1's 15-bit dithering |
@@ -60,23 +64,46 @@ The launcher's Settings page writes these; the file can also be edited by hand.
 | `vibration` | controller rumble |
 | `analog_stick` | `true` / `false`: the controller works as a DualShock in analog mode, so the left stick walks in any direction (default `true`); `false`: 8 directions, the stick works like the d-pad. Online the host's setting counts for every player |
 | `skip_intro` | `true` / `false`: the game opens at the main menu, the logos and intro movies are neither shown nor heard (default `true`; the European disc still asks for the language) |
-| `language` | the European disc's language: `english`, `italian` or `spanish` (the game starts in it, its language screen is not shown; default `english`), or `ask` (the screen asks at every start). Online every player's game is in English |
+| `language` | the European disc's language: `english`, `italian` or `spanish` (the game starts in it, its language screen is not shown; default `english`), or `ask` (the screen asks at every start). Online every player's game runs in English and shows its text in this language (`font = pixel`) |
 | `fast_loading` | `true` / `false`: loading screens run as fast as the PC allows, online too (default `true`) |
 | `check_updates` | `true` / `false`: the launcher asks GitHub for a newer release when it opens; "Update now" installs a signed one and keeps settings and saves |
 | `discord_presence` | `true` / `false`: Discord shows that you're playing and where (menus, story map, battle, a movie); needs the Discord app running on the same PC |
 | `button_icons` | `auto` (prompts follow the device used last), `playstation`, `xbox`, `keyboard` |
-| `key_<button>`, `pad_<button>` | what presses each PlayStation button (`up`, `down`, `left`, `right`, `cross`, `circle`, `square`, `triangle`, `l1`, `r1`, `l2`, `r2`, `start`, `select`, `l3`, `r3`) and `fast_forward`: `key_` takes up to two keys, comma-separated (`Z`, `Space`, `Page Down`, `Num 5`, `Left Shift`, ...; `none` = no key), `pad_` one controller button (`south`, `east`, `west`, `north`, `back`, `start`, `left_shoulder`, `right_trigger`, `dpad_up`, ...; `none`). A value the game doesn't know keeps the default. The launcher's Buttons tab (Settings) sets all but `fast_forward` |
+| `key_<button>`, `pad_<button>` | what presses each PlayStation button (`up`, `down`, `left`, `right`, `cross`, `circle`, `square`, `triangle`, `l1`, `r1`, `l2`, `r2`, `start`, `select`, `l3`, `r3`) and `fast_forward`: `key_` takes up to two keys, comma-separated (`Z`, `Space`, `Escape`, `Page Down`, `Num 5`, `Left Shift`, ...; the mouse: `Mouse Left`, `Mouse Right`, `Mouse Middle`, `Mouse 4`, `Mouse 5`, `Wheel`, `Wheel Up`, `Wheel Down`; `none` = no key), `pad_` one controller button (`south`, `east`, `west`, `north`, `back`, `start`, `left_shoulder`, `right_trigger`, `dpad_up`, ...; `none`). A value the game doesn't know keeps the default. The launcher's Buttons tab (Settings) sets all but `fast_forward` |
 | `online_address`, `online_port` | last host joined and UDP port (ONLINE menu, F9 dialog) |
+| `nickname` | the name the other online players see (up to 15 characters; empty = Player N) |
+| `online_radar` | a room you host: `bases` (default: the map, every team's base and your own buddies, not the other players'), `all` (everything the game draws on it) or `off` (no radar for anyone) |
+| `online_stats` | a room you host: `true` shows every player's health and buddies in the player list, `false` (default) only each player's own |
 | `match_server` | matchmaking server (`host[:port]`, default port 7847) for Quick Match and room codes; default: the project's public server; empty = direct play only |
 | `log_level` | 0 = errors only, 1 = warnings (default), 2 = live status log + console window |
 
 ## Controls
 
-Keyboard (player 1), by default: arrows = D-pad, Z = ✕, X = ○, A = □, S = △, Q/W = L1/R1, E/R = L2/R2,
-Enter = Start, Backspace or Right Shift = Select, hold Tab = fast-forward. Every PlayStation button, on the keyboard
-and on controllers, can be moved in the launcher (Settings, Buttons: click a key slot and press the new key;
-Reset tab restores the defaults) or with `key_*` / `pad_*` in `teambuddies.ini`, fast-forward only there
-(`key_fast_forward`, `pad_fast_forward`); button prompts show the keys you chose.
+Keyboard and mouse (player 1), by default (*Modern* keys):
+
+| In a battle | PlayStation | Keys | Mouse |
+|---|---|---|---|
+| Move | D-pad | W A S D, arrows | |
+| Fire, pick up, drop or throw a crate | □ | F | left button |
+| Lock on a target (twice: centre a tank's turret) | R1 | Left Shift | right button |
+| Jump | ✕ | Space | |
+| Switch buddy | △ | Q | wheel |
+| Action, taunt (multiplayer) | ○ | E | |
+| Give orders | L1 | R | middle button |
+| Build: tap = what to build, hold = the team builds by itself | L2 | B | back side button |
+| Binoculars | R2 | V | forward side button |
+| Rotate the view | Select | C | |
+| Pause | Start | Esc, Enter | |
+| Fast-forward (held, offline) | | Tab | |
+
+In menus WASD or the arrows move, and the prompts show the key that chooses. The mouse buttons count only over the game's
+picture; each notch of the wheel is one press. *Classic* keys, the ones the game had first: arrows = D-pad, Z = ✕,
+X = ○, A = □, S = △, Q/W = L1/R1, E/R = L2/R2, Enter = Start, Backspace or Right Shift = Select. The launcher's
+Settings, Buttons tab switches between the two and moves any PlayStation button, on the keyboard, the mouse and
+controllers (click a key slot, then press the new key or click the slot with the mouse button; Reset tab restores
+the defaults); so do `key_*` / `pad_*` in `teambuddies.ini`, fast-forward only there (`key_fast_forward`,
+`pad_fast_forward`). A `teambuddies.ini` from before keeps its keys until you pick *Modern*. Button prompts show
+the keys you chose. The launcher's Play page lists them too.
 Controllers (Xbox, DualShock 4, DualSense, Switch Pro and other SDL-supported pads,
 hot-pluggable) are players 1–4; the first shares player 1 with the keyboard. Button prompts in menus switch
 between PlayStation, Xbox and keyboard glyphs to match the device you last used.
@@ -118,8 +145,11 @@ The launcher's *Online* page does the same with the mouse and keyboard: Quick Ma
 a room code to type, and the open rooms of the server for your disc, each with a Join button. The game opens in
 that room's waiting room, and the launcher comes back once you leave it or the session ends. The waiting room itself
 shows in the launcher (the game runs it unseen): the room code, the players, quick chat, and for the host the battle
-(type, map, limit and toys, the maps that fit the room's players) and *Start match*. Every player's game then goes
-through BATTLE SELECT and TEAM SELECT by itself and opens in the battle.
+(type, map, limit and toys, the maps that fit the room's players), the rules (radar, the others' health and buddies)
+and *Start match*. Every player's game then goes
+through BATTLE SELECT and TEAM SELECT by itself and opens in the battle. After the battle (and its results) the game
+window goes away and the launcher shows the room again: the host picks the next battle and presses *Next battle*,
+and every game opens straight in it; *Leave* ends the session.
 
 ### Waiting room
 
@@ -159,9 +189,21 @@ seconds.
 - Battle Hill with 3 or more teams has its bases further apart than the original, which was made for 2.
   With 2 teams it is the original map.
 - Four Fords and The Great Flood can be played by 2 to 6 players.
-- Each PC shows only its own player, full screen. The radar map shows your own base and buddies, but not the
-  other teams' bases or the other players' buddies; it is round and turns red while your base is under attack.
-  With 3 or more players the HUD looks like the 2-player one.
+- START (or the MENU button above health and ammo) in a battle does not pause the game: it opens the menu only on
+  your screen (CONTINUE, EFFECTS and MUSIC for your PC's sound, LEAVE MATCH) and the battle goes on for everyone,
+  your buddies standing still until you close it. The game's own options (camera, controls, its sound levels) are
+  the match's, so they are set offline. Leaving lets the others play on;
+  the host's leaving ends the match for everyone. The battle against the computer started from the launcher has the
+  same menu (LEAVE BATTLE goes back to the launcher).
+- Each PC shows only its own player, full screen. The radar map is round and turns red while your base is under
+  attack. The host picks what it shows in the launcher's waiting room (`online_radar`): the map and every team's
+  base with your own buddies, not the other players' (default), everything, or no radar at all. With 3 or more
+  players the HUD looks like the 2-player one.
+- With the modern HUD a player list in the bottom-right corner shows every player's team colour, nickname and ping,
+  and your own health and buddies; the others' too if the host allows it (`online_stats`).
+- European disc: the match runs in English on every PC, so all the games stay the same; each PC shows the game's
+  text in its own `language` when `hd_text` is on and `font` is `pixel`. The spoken lines and the titles drawn as
+  pictures (map and battle type names) stay English, and a long translation can be cut where the game's box ends.
 
 ### Connections
 

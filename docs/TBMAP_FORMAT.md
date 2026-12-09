@@ -28,7 +28,8 @@ my-level.tbmap                 a zip archive (stored or deflated)
 │                              format 2, all optional:
 ├── rules/<type>.bin           a battle type's own rules (mission script)
 ├── units/ST<NAME>.BIN         unit stats in place of the base map's
-└── loading.png                the battle's loading picture
+├── loading.png                the battle's loading picture
+└── music.mp3                  the battle's own music, in place of the game's track
 ```
 
 Nothing in a package runs as code: the game reads the level as one of its own, and the pictures are only drawn.
@@ -40,6 +41,10 @@ Nothing in a package runs as code: the game reads the level as one of its own, a
 - Whole file at most **32 MB** (`MAX_PACKAGE_BYTES`); one entry at most 32 MB unpacked, all entries together at most
   64 MB unpacked.
 - Every entry's CRC-32 is checked.
+- Pictures (`textures/*.png`, `loading.png`): at most **2048 × 2048** each (`PNG_MAX_SIDE`) and **16 million pixels**
+  together (`MAX_LEVEL_PIXELS`, four such pictures): a PNG is small on disk and 4 bytes a pixel once read. The sizes
+  are read from the PNG headers before any picture is; a package over either limit is not used (the game, the
+  launcher, and a level that came from the host).
 - The files may sit at the top of the archive or all inside one folder (a zip made from the package's folder):
   the folder that holds `manifest.json` is the package's top. Entries outside it are ignored.
 - Names are compared without regard to case (`MANIFEST.JSON`, `Level/`, `Textures/` are fine).
@@ -184,6 +189,7 @@ Pictures change only what is drawn, never the game's memory.
 | `rules/<type>.bin` | A battle type's own mission script (`deathmatch.bin`, `bombball.bin`, `domination.bin`, `capture.bin`; the level editor's `tb_mission.py` reads and writes them), in place of the one `battles` (or the base map) gives that type. 56 bytes to 256 KB. |
 | `units/ST<NAME>.BIN` | Unit stats (`STCOMMANDO.BIN`, `STPIG.BIN` ...): each file replaces the one of the same name in the base map's unit stats; the others stay. A name the game does not have is left out (a line in the log). At most 64 KB each. |
 | `loading.png` | The battle's loading picture, any size: scaled to 640 x 512 and shown in place of the base map's. |
+| `music.mp3` | The battle's own music: an MP3 file (any bit rate, mono or stereo, 8 to 48 kHz), played over and over in place of the game's track (`music` is then not used). A file that is not an MP3 leaves the package out; one the decoder cannot read plays the game's track (a line in the log). Older builds of the port ignore it and play `music`. |
 
 How the port does it (`runtime/cdrom.cpp`):
 
@@ -197,6 +203,10 @@ How the port does it (`runtime/cdrom.cpp`):
 - **loading.png**: made a 15-bit TIM (640 x 512, as the game's own) and given when the game loads its loading screen
   (SYS `8003C4E0`, the first 640 x 512 picture after BATTLE SELECT's START).
 - **music**: the CD emulation decodes the level's channel of `TEAMBUDG.XA` instead of the one the game asked for.
+- **music.mp3**: `runtime/mp3.cpp` (dr_mp3) decodes it; each sector of `TEAMBUDG.XA` the game would have heard
+  plays as much of the song instead, so the song keeps the stream's pace and pauses with it. It starts again from
+  the beginning when the level is read (each battle on it). The drive reads the same sectors at the same times with
+  or without it: only the sound changes, so online play does not depend on it.
 
 Like the level, all of it is served from sectors past the end of the disc while the level is picked; nothing else
 of the game changes. Online every player has the same package (its hash), so the same settings.
@@ -220,7 +230,9 @@ of the game changes. Online every player has the same package (its hash), so the
   level only if they are byte-identical. Pictures are part of the file, so they are part of the hash.
 - The host picks a custom level in the launcher's waiting room. Every player whose `maps/` lacks that hash asks the
   host for it (`P_PACKNEED`) and gets it in 1 KB chunks (`P_PACK`, through the match server's relay when needed); it
-  is saved as `maps/<id>.tbmap`. Start waits until every player has it.
+  is saved as `maps/<id>-<hash>.tbmap` (16 hex digits), so it never replaces a level of your own with that id; it is
+  written as `<name>.part` first and renamed once all of it is on disk. Of two levels with one id, your own is the one
+  BATTLE SELECT shows (the host's copy is then left out, and sent again if that host plays it). Start waits until every player has it.
 - During the session BATTLE SELECT offers that level alone, at file 48 and at the same sectors on every machine, so
   every game computes the same. Afterwards each machine has its own levels again.
 - The disc check that decides who can play together does not include `maps/`: players with different custom levels
@@ -239,5 +251,5 @@ of the game changes. Online every player has the same package (its hash), so the
 ## Not yet
 
 Room left for later formats (a game that knows an older format leaves newer packages out rather than misreading
-them): maps bigger than 64 x 64 cells, music of the level's own (an audio file the port plays), new battle types, a
-preview picture, units placed in battles, and custom logic.
+them): maps bigger than 64 x 64 cells, new battle types, a preview picture, units placed in battles, and custom
+logic.

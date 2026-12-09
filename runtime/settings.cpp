@@ -15,6 +15,18 @@ static std::string trim(const std::string& s) {
     return a == std::string::npos ? "" : s.substr(a, b - a + 1);
 }
 
+std::string settings_nickname(const std::string& in) {
+    std::string out;
+    for (char c : in) {
+        if (c < ' ' || c > '~') continue;
+        if (c == ' ' && (out.empty() || out.back() == ' ')) continue;
+        if ((int)out.size() >= NICKNAME_MAX) break;
+        out += c;
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
 static const char* const k_aspect_names[ASPECT_COUNT] = {"4:3", "16:9", "stretch", "wide", "pixels"};
 const char* const k_aa_names[AA_COUNT] = {"off", "fxaa", "msaa2x", "msaa4x", "msaa8x", "ssaa2x", "ssaa4x", "ssaa8x"};
 const char* const k_tex_filter_names[TEX_COUNT] = {"off", "bilinear", "xbr", "ai"};
@@ -88,6 +100,9 @@ void settings_load(const std::string& path) {
         for (int i = 0; i < AA_COUNT; i++) if (kv["anti_aliasing"] == k_aa_names[i]) s.anti_aliasing = i;
     B("widescreen_hack", s.widescreen);
     B("widescreen_2d", s.widescreen_2d);
+    I("hud_scale", s.hud_scale);
+    if (kv.count("hud_style")) s.hud_style = kv["hud_style"] == "modern" ? 1 : 0;
+    B("hud_asked", s.hud_asked);
     B("pgxp", s.pgxp);
     if (kv.count("aspect"))
         for (int i = 0; i < ASPECT_COUNT; i++) if (kv["aspect"] == k_aspect_names[i]) s.aspect = i;
@@ -97,6 +112,7 @@ void settings_load(const std::string& path) {
         s.texture_filter = v == "ai" ? TEX_AI : v == "xbr" ? TEX_XBR : v == "bilinear" || v == "true" || v == "1" || v == "yes" ? TEX_BILINEAR : TEX_NEAREST;
     }
     B("hd_text", s.hd_text);
+    if (kv.count("font")) s.font = kv["font"] == "pixel" ? 1 : 0;
     if (kv.count("fmv_filter")) { // off or sharp; anything else keeps the default
         if (kv["fmv_filter"] == "off") s.fmv_sharp = false;
         else if (kv["fmv_filter"] == "sharp") s.fmv_sharp = true;
@@ -107,6 +123,8 @@ void settings_load(const std::string& path) {
     B("true_color", s.true_color);
     if (kv.count("cpu_cycles_per_instruction")) s.cpu_cpi = atof(kv["cpu_cycles_per_instruction"].c_str());
     I("volume", s.volume);
+    I("music_volume", s.music_volume);
+    I("effects_volume", s.effects_volume);
     B("smooth_sound", s.smooth_sound);
     int ini_version = 1; // no ini_version: from before 2
     I("ini_version", ini_version);
@@ -136,6 +154,10 @@ void settings_load(const std::string& path) {
     }
     if (kv.count("online_address")) s.online_address = kv["online_address"];
     I("online_port", s.online_port);
+    if (kv.count("nickname")) s.nickname = settings_nickname(kv["nickname"]);
+    if (kv.count("online_radar")) { const std::string& v = kv["online_radar"]; s.online_radar = v == "off" ? 0 : v == "all" ? 2 : 1; }
+    B("online_stats", s.online_stats);
+    B("online_referee", s.online_referee);
     if (kv.count("match_server")) s.match_server = kv["match_server"];
     I("log_level", s.log_level);
     for (int a = 0; a < BA_COUNT; a++) {
@@ -150,6 +172,9 @@ void settings_load(const std::string& path) {
     s.window_w = std::clamp(s.window_w, 320, 16384);
     s.window_h = std::clamp(s.window_h, 240, 16384);
     s.volume = std::clamp(s.volume, 0, 200);
+    s.music_volume = std::clamp(s.music_volume, 0, 100);
+    s.effects_volume = std::clamp(s.effects_volume, 0, 100);
+    s.hud_scale = std::clamp(s.hud_scale, 50, 100);
     s.xbr_cache_mb = std::clamp(s.xbr_cache_mb, 0, 1024);
     s.ai_disk_cache_mb = std::clamp(s.ai_disk_cache_mb, -1, 1 << 20);   // -1: no limit
     if (!(s.cpu_cpi >= 0.25 && s.cpu_cpi <= 8.0)) s.cpu_cpi = 1.0;
@@ -204,6 +229,13 @@ bool settings_save(const std::string& path) {
         f << "; with the widescreen hack: menus, loading screens and movies at 4:3, the HUD at its proper width\n";
         f << "; near the screen's edges (hardware renderer)\n";
         f << "widescreen_2d = " << b(s.widescreen_2d) << "\n";
+        f << "; hud_scale: the battle HUD's size in percent (50-100), each piece towards its own corner (hardware\n";
+        f << "; renderer, with widescreen_2d)\n";
+        f << "hud_scale = " << s.hud_scale << "\n";
+        f << "; hud_style: modern (health and ammo bottom left, crisp pixel art) or original (the game's own HUD)\n";
+        f << "hud_style = " << (s.hud_style ? "modern" : "original") << "\n";
+        f << "; true once the launcher has asked whether to turn the modern HUD on (false: it asks at its next start)\n";
+        f << "hud_asked = " << b(s.hud_asked) << "\n";
         f << "; steadier 3D models: vertices placed between pixels, textures drawn with perspective (hardware renderer)\n";
         f << "pgxp = " << b(s.pgxp) << "\n";
         f << "; bilinear filtering of the final image (F5)\n";
@@ -222,6 +254,8 @@ bool settings_save(const std::string& path) {
         f << "ai_disk_cache_clear = " << b(s.ai_disk_cache_clear) << "\n";
         f << "; draw the game's letters from smooth high-resolution reconstructions (hardware renderer)\n";
         f << "hd_text = " << b(s.hd_text) << "\n";
+        f << "; font (with hd_text): game (the game's own letters) or pixel (Pixel Operator Bold, pixel art)\n";
+        f << "font = " << (s.font ? "pixel" : "game") << "\n";
         f << "; movies (hardware renderer): sharp (block edges smoothed, scaled to the screen with sharp edges) or\n";
         f << "; off (as the original: scaled as they are)\n";
         f << "fmv_filter = " << (s.fmv_sharp ? "sharp" : "off") << "\n";
@@ -231,6 +265,9 @@ bool settings_save(const std::string& path) {
         f << "cpu_cycles_per_instruction = " << s.cpu_cpi << "\n";
         f << "; volume in percent, 0-200: above 100 is louder than the original\n";
         f << "volume = " << s.volume << "\n";
+        f << "; online: the music and the sound effects, in percent of volume, 0-100 (also in the battle's menu)\n";
+        f << "music_volume = " << s.music_volume << "\n";
+        f << "effects_volume = " << s.effects_volume << "\n";
         f << "; smoother sound: cubic interpolation of the game's samples (what you hear only; the game runs the same)\n";
         f << "smooth_sound = " << b(s.smooth_sound) << "\n";
         f << "; emulate a multitap on port 1 for 4 players\n";
@@ -256,11 +293,21 @@ bool settings_save(const std::string& path) {
         f << "; online play (F9): last address joined and the UDP port\n";
         f << "online_address = " << s.online_address << "\n";
         f << "online_port = " << s.online_port << "\n";
+        f << "; online play: the name the other players see (up to 15 letters, digits or signs; empty = Player N)\n";
+        f << "nickname = " << s.nickname << "\n";
+        f << "; a room you host: the radar (bases: the map and every base, not the others' units; all: everything; off:\n";
+        f << "; none) and whether the player list shows the others' health and buddies\n";
+        f << "online_radar = " << (s.online_radar == 0 ? "off" : s.online_radar == 2 ? "all" : "bases") << "\n";
+        f << "online_stats = " << b(s.online_stats) << "\n";
+        f << "; a room you host through the match server: the server decides every frame's inputs (off: the players'\n";
+        f << "; games agree among themselves; on: every frame waits for the server, players far from it are dropped)\n";
+        f << "online_referee = " << b(s.online_referee) << "\n";
         f << "; matchmaking server for Quick Match and room codes (host name or IP, optionally :port)\n";
         f << "match_server = " << s.match_server << "\n";
         f << "log_level = " << s.log_level << "\n\n";
         f << "; buttons (the launcher's Buttons tab): key_* = up to two keys, comma-separated (A-Z, 0-9, Up, Down, Left,\n";
-        f << "; Right, Enter, Space, Backspace, Tab, Left Shift, Right Ctrl, Num 0, Comma, Page Up...) or none; pad_* = the\n";
+        f << "; Right, Enter, Space, Escape, Backspace, Tab, Left Shift, Right Ctrl, Num 0, Comma, Page Up..., the mouse:\n";
+        f << "; Mouse Left, Mouse Right, Mouse Middle, Mouse 4, Mouse 5, Wheel, Wheel Up, Wheel Down) or none; pad_* = the\n";
         f << "; controller button: south, east, west, north, back, start, left_shoulder, right_shoulder, left_trigger,\n";
         f << "; right_trigger, left_stick, right_stick, dpad_up, dpad_down, dpad_left, dpad_right or none\n";
         for (int a = 0; a < BA_COUNT; a++) {

@@ -286,10 +286,13 @@ void bg_stop(long long h) {
 }
 static bool s_text_input; // WM_CHAR goes to app_char
 void text_input(bool on) { s_text_input = on; }
-void game_ended() {
-    if (s_game) { CloseHandle(s_game); s_game = nullptr; }
+void show_window() {
     ShowWindow(s_hwnd, SW_SHOW);
     SetForegroundWindow(s_hwnd);
+}
+void game_ended() {
+    if (s_game) { CloseHandle(s_game); s_game = nullptr; }
+    show_window();
 }
 bool restart_updated(const std::wstring& dir) {
     if (s_mutex) { CloseHandle(s_mutex); s_mutex = nullptr; } // or the new one would find this one still running
@@ -364,7 +367,16 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         ui::in.released = true;
         InvalidateRect(h, nullptr, FALSE);
         return 0;
-    case WM_MOUSEWHEEL: ui::in.wheel += GET_WHEEL_DELTA_WPARAM(w) / (float)WHEEL_DELTA; InvalidateRect(h, nullptr, FALSE); return 0;
+    case WM_MOUSEWHEEL:
+        if (!app_mouse_capture(6)) ui::in.wheel += GET_WHEEL_DELTA_WPARAM(w) / (float)WHEEL_DELTA;
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+    case WM_RBUTTONDOWN: // the Buttons tab waiting for a key: the other mouse buttons
+    case WM_MBUTTONDOWN:
+    case WM_XBUTTONDOWN:
+        if (app_mouse_capture(m == WM_RBUTTONDOWN ? 3 : m == WM_MBUTTONDOWN ? 2 : GET_XBUTTON_WPARAM(w) == XBUTTON1 ? 4 : 5))
+            InvalidateRect(h, nullptr, FALSE);
+        return m == WM_XBUTTONDOWN ? TRUE : 0;
     case WM_SYSKEYUP: // a key the Buttons tab took: Alt or F10 let go would open the window menu, which eats the
     case WM_KEYUP:    // next key press, so that WM_SYSKEYUP is not the system's
         if (w == s_taken && s_taken) {

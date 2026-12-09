@@ -3,6 +3,7 @@
 #include "tbmap.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -462,6 +463,13 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
         if (rel == "manifest.json") manifest = &f.second;
         else if (rel == "level.bind") whole = &f.second;
         else if (rel == "loading.png") loading = &f.second;
+        else if (rel == "music.mp3") {   // the level's own battle music: an ID3 tag or an MPEG audio frame first
+            const std::vector<u8>& b = f.second;
+            const bool id3 = b.size() > 10 && b[0] == 'I' && b[1] == 'D' && b[2] == '3';
+            const bool frame = b.size() > 4 && b[0] == 0xFF && (b[1] & 0xE0) == 0xE0;
+            if (!id3 && !frame) { err = "music.mp3 is not an MP3 file"; return false; }
+            out.song = b;
+        }
         else if (rel.compare(0, 6, "rules/") == 0) {   // rules/deathmatch.bin ...: the battle's mission script
             const std::string t = rel.substr(6);
             const u32 mode = t == "deathmatch.bin" ? DEATHMATCH : t == "bombball.bin" ? BOMBBALL : t == "domination.bin" ? DOMINATION
@@ -488,6 +496,29 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
             }
             if (hex) out.textures.emplace_back(h, f.second);
         }
+    }
+    // the pictures' sizes, before any is read (PNG_MAX_SIDE, MAX_LEVEL_PIXELS)
+    u64 pixels = 0;
+    auto picture = [&](const std::vector<u8>& png, const std::string& name) {
+        u32 w = 0, h = 0;
+        if (!png_size(png.data(), png.size(), w, h)) { err = name + " is not a PNG"; return false; }
+        if (!w || !h || w > PNG_MAX_SIDE || h > PNG_MAX_SIDE) {
+            err = name + " is " + std::to_string(w) + " x " + std::to_string(h) + ": at most " + std::to_string(PNG_MAX_SIDE) +
+                  " on each side";
+            return false;
+        }
+        pixels += (u64)w * h;
+        if (pixels > MAX_LEVEL_PIXELS) {
+            err = "the level's pictures are too big together (at most " + std::to_string(MAX_LEVEL_PIXELS >> 20) + " million pixels)";
+            return false;
+        }
+        return true;
+    };
+    if (loading && !picture(*loading, "loading.png")) return false;
+    for (const auto& t : out.textures) {
+        char name[40];
+        snprintf(name, sizeof name, "textures/%016llx.png", (unsigned long long)t.first);
+        if (!picture(t.second, name)) return false;
     }
     if (!manifest) { err = "no manifest.json"; return false; }
     Json m;
@@ -623,6 +654,14 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
     return true;
 }
 
+bool png_size(const u8* d, size_t n, u32& w, u32& h) {
+    static const u8 sig[8] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
+    if (n < 8 + 8 + 13 || memcmp(d, sig, 8) || memcmp(d + 12, "IHDR", 4)) return false;
+    w = be32(d + 16);
+    h = be32(d + 20);
+    return true;
+}
+
 bool png_read(const u8* d, size_t n, Image& img) {
     static const u8 sig[8] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
     if (n < 8 || memcmp(d, sig, 8)) return false;
@@ -642,7 +681,7 @@ bool png_read(const u8* d, size_t n, Image& img) {
         else if (!memcmp(t, "IEND", 4)) break;
         at += 12 + (size_t)len;
     }
-    if (!w || !h || w > 8192 || h > 8192 || inter) return false;
+    if (!w || !h || w > PNG_MAX_SIDE || h > PNG_MAX_SIDE || inter) return false;
     int channels;
     switch (type) {
     case 0: channels = 1; break;

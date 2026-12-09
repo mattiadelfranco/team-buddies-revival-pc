@@ -7,10 +7,12 @@
 #include "tbmap.h"
 #include "texpack.h"
 #include "files.h"
+#include "mp3.h"
 #include <atomic>
 #include <chrono>
 #include <deque>
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <mutex>
 #include <stdexcept>
@@ -496,6 +498,29 @@ static bool dat_entry(u32 n, std::vector<u8>& out) {
     return true;
 }
 
+// the European disc's text in language lang (0 English, 1 Italian, 2 Spanish): BUDDIES.DAT entry 13 + lang (dat_entry
+// numbering), lines of CR LF, '#' a comment; the game's own text table (STRINGS) takes the other lines in order, 281
+// of them. Empty: not this disc, or the entry does not read as that.
+std::vector<std::string> cd_text_lines(int lang) {
+    std::vector<std::string> lines;
+    std::vector<u8> raw;
+    if (strcmp(game_code(), "SCES-02986") != 0 || lang < 0 || lang > 2 || !dat_entry(13 + (u32)lang, raw)) return lines;
+    std::string all(raw.begin(), raw.end()), line;
+    for (size_t p = 0; p < all.size();) {
+        size_t e = all.find('\n', p);
+        if (e == std::string::npos) e = all.size();
+        line = all.substr(p, e - p);
+        p = e + 1;
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\0')) line.pop_back();
+        if (!line.empty() && line[0] != '#') lines.push_back(line);
+    }
+    if (lines.size() != 281) {
+        plog("cd: the text of language %d has %zu lines, not 281: left alone\n", lang, lines.size());
+        lines.clear();
+    }
+    return lines;
+}
+
 // a design's entry (the USA disc's numbering) on this disc
 static bool dat_entry_of_design(u32 n, std::vector<u8>& out) {
     return dat_entry(n >= USA_LEVELS && n < USA_LEVELS + LEVEL_BLOCK ? n - USA_LEVELS + dat_layout().levels : n, out);
@@ -691,6 +716,16 @@ static void cd_packs() {
     const std::string dir = maps_dir();
     std::vector<std::string> files = tbmap::list(dir);
     if (files.empty()) return;
+    // levels that came from a host (<id>-<16 hex digits>.tbmap, cd_session_pack) after this machine's own: of two with
+    // one id, its own is the one kept
+    auto from_host = [](const std::string& path) {
+        const size_t n = path.size();
+        if (n < 23 || path.compare(n - 6, 6, ".tbmap") || path[n - 23] != '-') return false;
+        for (size_t i = n - 22; i < n - 6; i++)
+            if (!isxdigit((unsigned char)path[i])) return false;
+        return true;
+    };
+    std::stable_partition(files.begin(), files.end(), [&](const std::string& f) { return !from_host(f); });
     if (!strcmp(game_code(), "SCES-01923")) {   // its address of the game's DAT index is not known yet (region_sces01923.inc)
         plog("cd: custom levels are not supported on this disc yet: %zu left out\n", files.size());
         return;
@@ -798,6 +833,19 @@ int cd_map_pictures(const std::string& dir) {
     auto write = [&](const std::vector<u8>& level, const std::string& name) {
         std::vector<u16> pic;
         std::string err;
+        // a level with no collision part (CL2) is no battle map: the game's lobby, map 33 (LOBBY.PND, laid out apart)
+        auto battle_map = [&] {
+            u32 n = 0;
+            if (level.size() < 8 || memcmp(level.data(), "BIND", 4) != 0) return true;
+            memcpy(&n, &level[4], 4);
+            for (u32 i = 0; i < n && 8 + 40 * (size_t)(i + 1) <= level.size(); i++) {
+                const char* nm = (const char*)&level[8 + 40 * (size_t)i];
+                const size_t len = strnlen(nm, 32);
+                if (len >= 4 && memcmp(nm + len - 4, ".CL2", 4) == 0) return true;
+            }
+            return false;
+        };
+        if (!level.empty() && !battle_map()) return false;
         if (level.empty() || !level_overview(level, pic, err)) { plog("map pictures: %s: %s\n", name.c_str(), err.c_str()); return false; }
         tbmap::Image img;
         img.w = 160;
@@ -904,7 +952,8 @@ bool cd_pack_file(u64 hash, std::vector<u8>& out) {
 }
 // at the machine reset that starts (hash: the session's level, 0 none; got: its file when it came from the host) or
 // ends (end) an online session: BATTLE SELECT offers that level alone, or every package again. A level from the
-// host is kept in maps/ as <id>.tbmap.
+// host is kept in maps/ as <id>-<hash>.tbmap (the hash: of the whole file, tbmap::fnv), so it never takes the place
+// of this machine's own level of that id, written as <name>.part first and renamed once it is all on disk.
 void cd_session_pack(u64 hash, std::vector<u8>&& got, bool end) {
     s_pack_pick = 0;   // the machine starts again: its RAM (the game's index) is new, nothing to put back
     texpack::set_level({});
@@ -914,8 +963,19 @@ void cd_session_pack(u64 hash, std::vector<u8>&& got, bool end) {
         const std::string dir = maps_dir();
         if (tbmap::parse(got, dir + PATH_SEP + "(from the host)", p.map, err)) {
             make_dirs(dir);
-            p.map.file = dir + PATH_SEP + p.map.id + ".tbmap";
-            if (FILE* f = fopen(p.map.file.c_str(), "wb")) { fwrite(got.data(), 1, got.size(), f); fclose(f); }
+            char tail[24];
+            snprintf(tail, sizeof tail, "-%016llx.tbmap", (unsigned long long)hash);
+            p.map.file = dir + PATH_SEP + p.map.id + tail;
+            const std::string part = p.map.file + ".part";
+            bool saved = false;
+            if (FILE* f = fopen(part.c_str(), "wb")) {
+                saved = fwrite(got.data(), 1, got.size(), f) == got.size();
+                saved = fclose(f) == 0 && saved;
+            }
+            if (!saved || !file_move(part, p.map.file, MOVE_DURABLE)) {
+                file_delete(part);
+                plog("cd: the host's custom level could not be kept in %s (it is used for this session)\n", dir.c_str());
+            }
             u32 lba = s_pack_lba;
             for (const Pack& q : s_packs) lba = std::max(lba, q.lba + q.sectors);
             if (!lba) {   // the first package of this machine: the sectors past the disc and their header
@@ -1093,6 +1153,42 @@ static void xa_output(const s16* l, const s16* r, int n, int rate) {
     for (int i = 0; i < n; i++) g_dbg_xa_peak = std::max({g_dbg_xa_peak, std::abs((int)l[i]), std::abs((int)r[i])});
 }
 
+// A custom level's own battle music (its music.mp3, tbmap.h): it plays in place of a sector of TEAMBUDG.XA, as much
+// of it as that sector would have played, so it keeps the pace of the game's stream (and pauses with it). The drive
+// reads what it reads with or without it: only the sound changes, never what the game or the other players compute.
+static Mp3 s_song;
+static u64 s_song_pack;          // the package s_song was opened for (its hash), 0 none
+static bool s_song_restart;      // the level was read again (a battle starts): the song from its start
+static double s_song_frac;       // the song's frames owed, below one
+
+// the song for the picked package k (1 + index): true when it has one and it plays
+static bool song_for(u32 k) {
+    if (const u64 h = k ? s_packs[k - 1].map.hash : 0; s_song_pack != h) {
+        s_song_pack = h;
+        s_song.close();
+        s_song_frac = 0;
+        if (k && !s_packs[k - 1].map.song.empty()) {
+            if (s_song.open(s_packs[k - 1].map.song)) plog("cd: %s: its own music (%d Hz)\n", s_packs[k - 1].map.name.c_str(), s_song.rate());
+            else plog("cd: %s: music.mp3 can't be read, the game's track plays\n", s_packs[k - 1].map.name.c_str());
+        }
+    }
+    if (s_song.is_open() && s_song_restart) { s_song.rewind(); s_song_restart = false; s_song_frac = 0; }
+    return s_song.is_open();
+}
+
+static void song_decode(const u8* raw) {
+    const u8 ci = raw[16 + 3];
+    const bool stereo = (ci & 3) == 1, eight = ((ci >> 4) & 3) == 1;
+    const int rate = ((ci >> 2) & 3) == 1 ? 18900 : 37800;
+    const int n = 18 * (eight ? 4 : 8) * 28 / (stereo ? 2 : 1);   // what xa_decode makes of the sector, per side
+    s_song_frac += (double)n * s_song.rate() / rate;
+    const size_t frames = (size_t)s_song_frac;
+    s_song_frac -= (double)frames;
+    std::vector<s16> L(frames), R(frames);
+    s_song.read(L.data(), R.data(), frames);
+    if (!s_adpcm_mute) xa_output(L.data(), R.data(), (int)frames, s_song.rate());
+}
+
 static void xa_decode(const u8* raw) {
     const u8* sub = raw + 16;
     u8 ci = sub[3];
@@ -1246,16 +1342,22 @@ static void ev_read(int) {
     (void)rt;
     if ((s_mode & 0x40) && form2 && audio) {
         u8 chan = s_filter_chan;
+        const u32 k = s_pack_pick.load(std::memory_order_relaxed);
+        const bool battle_music = k && lba >= s_music_lba && lba < s_music_lba + s_music_sectors;
         // a custom level's music (format 2): its track of the battle music's 8 channels instead of the base map's
-        if (const u32 k = s_pack_pick.load(std::memory_order_relaxed); k && s_packs[k - 1].map.music >= 0 && lba >= s_music_lba &&
-            lba < s_music_lba + s_music_sectors) {
+        if (battle_music && s_packs[k - 1].map.music >= 0) {
             chan = (u8)s_packs[k - 1].map.music;
             static u32 s_told;
             if (s_told != k) { s_told = k; plog("cd: %s: music track %u instead of %u\n", s_packs[k - 1].map.name.c_str(), chan, s_filter_chan); }
         }
-        if (!(s_mode & 0x08) || (sub[0] == s_filter_file && sub[1] == chan)) xa_decode(raw);
+        if (!(s_mode & 0x08) || (sub[0] == s_filter_file && sub[1] == chan)) {
+            if (battle_music && song_for(k)) song_decode(raw);   // its own music.mp3
+            else xa_decode(raw);
+        }
         return;
     }
+    // a sector of the picked package's level: a battle on it starts, its own music from the beginning
+    if (s_pack_pick.load(std::memory_order_relaxed) && lba >= s_pack_lba) s_song_restart = true;
     if ((s_mode & 0x08) && form2 && audio) return;
     // the drive buffers sectors until the host takes them; each INT1 hands over the next one
     int buffered = 0;

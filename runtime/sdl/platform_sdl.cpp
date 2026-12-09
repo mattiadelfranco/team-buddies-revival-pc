@@ -52,8 +52,21 @@ void plat_exit(int code) {
 }
 bool plat_focused() { return s_window && s_focus; }
 bool plat_key(int k) {
+    if (const int m = key_mouse(k)) // a button: only while the pointer is over the game's window
+        return m <= 5 && s_window && SDL_GetMouseFocus() == s_window && (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_MASK(m));
     const bool* st = SDL_GetKeyboardState(nullptr);
     return st && k >= 0 && k < KEY_COUNT && s_scan[k] != SDL_SCANCODE_UNKNOWN && st[s_scan[k]];
+}
+
+bool plat_mouse(int& x, int& y, bool& left) {
+    if (!s_window || !s_focus || SDL_GetMouseFocus() != s_window) return false;
+    float fx = 0, fy = 0;
+    const SDL_MouseButtonFlags b = SDL_GetMouseState(&fx, &fy); // in the window's points
+    const float d = SDL_GetWindowPixelDensity(s_window);
+    x = (int)(fx * d);
+    y = (int)(fy * d);
+    left = (b & SDL_BUTTON_LMASK) != 0;
+    return true;
 }
 
 static int s_full_mode = DISPLAY_BORDERLESS; // what F11 switches to: borderless or exclusive (the ini's choice)
@@ -141,6 +154,14 @@ static void handle_event(const SDL_Event& e) {
         g_settings.display = s_fullscreen ? s_full_mode : DISPLAY_WINDOW; // saved at exit, like the game's own switch
         break;
     case SDL_EVENT_KEYMAP_CHANGED: map_keys(); break;
+    case SDL_EVENT_MOUSE_WHEEL: { // whole notches; a touchpad's small steps add up to them
+        static float acc = 0;
+        acc += e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y;
+        const int n = (int)acc;
+        acc -= (float)n;
+        platform_mouse_wheel(n);
+        break;
+    }
     case SDL_EVENT_TEXT_INPUT: // the host address (online_menu.cpp); the letters themselves
         for (const char* p = e.text.text; p && *p; p++)
             if ((u8)*p >= 32 && (u8)*p < 128) online_menu_char((u8)*p, false);
@@ -204,6 +225,12 @@ void platform_show_window() {
         s_full_mode = g_settings.display;
         set_fullscreen(true);
     }
+}
+
+void platform_hide_window() {
+    if (!s_window) return;
+    if (g_settings.display != DISPLAY_WINDOW) set_fullscreen(false); // it comes back as it was (platform_show_window)
+    SDL_HideWindow(s_window);
 }
 
 void platform_hold_frame() {
@@ -421,6 +448,19 @@ bool platform_init() {
                                     SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (launcher_background() ? SDL_WINDOW_HIDDEN : 0));
         if (!s_window) { plog("sdl: no window (%s)\n", SDL_GetError()); return false; }
         if (!tb_set_app_icon(s_window)) plog("sdl: no window icon (%s)\n", SDL_GetError());
+        // a window larger than the screen's free area (a 1600 x 900 window on a 1440 x 900 laptop) gets smaller,
+        // in the same shape, with room for its title bar; the ini keeps the size asked for
+        SDL_Rect area;
+        if (SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(s_window), &area) && area.w > 0 && area.h > 64) {
+            const int w = g_settings.window_w, h = g_settings.window_h;
+            const double k = std::min({1.0, (double)area.w / w, (double)(area.h - 48) / h});
+            if (k < 1.0) {
+                const int fw = std::max(320, (int)(w * k)), fh = std::max(240, (int)(h * k));
+                SDL_SetWindowSize(s_window, fw, fh);
+                SDL_SetWindowPosition(s_window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+                plog("sdl: window %dx%d does not fit the screen (%dx%d free): %dx%d\n", w, h, area.w, area.h, fw, fh);
+            }
+        }
     } else {
         plog("hidden test run: no window, no sound\n");
     }
