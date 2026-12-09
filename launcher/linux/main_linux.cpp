@@ -397,6 +397,15 @@ static void handle(const SDL_Event& e) {
     switch (e.type) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED: plat::close(); break;
+    case SDL_EVENT_DROP_FILE: // a file dragged onto the window: a custom level (.tbmap) or the disc
+        if (e.drop.data) {
+            const std::string f = e.drop.data;
+            const bool map = f.size() > 6 && SDL_strcasecmp(f.c_str() + f.size() - 6, ".tbmap") == 0;
+            if (map) app_map_chosen(plat::from_utf8(f));
+            else app_disc_chosen(plat::from_utf8(f));
+        }
+        s_dirty = true;
+        break;
     case SDL_EVENT_WINDOW_EXPOSED:
     case SDL_EVENT_WINDOW_RESIZED:
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: s_dirty = true; break;
@@ -410,7 +419,10 @@ static void handle(const SDL_Event& e) {
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
-        if (e.button.button != SDL_BUTTON_LEFT) break;
+        if (e.button.button != SDL_BUTTON_LEFT) { // the Buttons tab waiting for a key: the other mouse buttons
+            if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button <= 5 && app_mouse_capture(e.button.button)) s_dirty = true;
+            break;
+        }
         ui::in.mx = dip(e.button.x);
         ui::in.my = dip(e.button.y);
         if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) ui::in.down = ui::in.pressed = true;
@@ -418,6 +430,7 @@ static void handle(const SDL_Event& e) {
         s_dirty = true;
         break;
     case SDL_EVENT_MOUSE_WHEEL:
+        if (app_mouse_capture(6)) { s_dirty = true; break; }
         ui::in.wheel += e.wheel.y; // as it comes: the system has applied the user's scroll direction already
         s_dirty = true;
         break;

@@ -123,6 +123,8 @@ void settings_load(const std::string& path) {
     B("true_color", s.true_color);
     if (kv.count("cpu_cycles_per_instruction")) s.cpu_cpi = atof(kv["cpu_cycles_per_instruction"].c_str());
     I("volume", s.volume);
+    I("music_volume", s.music_volume);
+    I("effects_volume", s.effects_volume);
     B("smooth_sound", s.smooth_sound);
     int ini_version = 1; // no ini_version: from before 2
     I("ini_version", ini_version);
@@ -170,6 +172,8 @@ void settings_load(const std::string& path) {
     s.window_w = std::clamp(s.window_w, 320, 16384);
     s.window_h = std::clamp(s.window_h, 240, 16384);
     s.volume = std::clamp(s.volume, 0, 200);
+    s.music_volume = std::clamp(s.music_volume, 0, 100);
+    s.effects_volume = std::clamp(s.effects_volume, 0, 100);
     s.hud_scale = std::clamp(s.hud_scale, 50, 100);
     s.xbr_cache_mb = std::clamp(s.xbr_cache_mb, 0, 1024);
     s.ai_disk_cache_mb = std::clamp(s.ai_disk_cache_mb, -1, 1 << 20);   // -1: no limit
@@ -261,6 +265,9 @@ bool settings_save(const std::string& path) {
         f << "cpu_cycles_per_instruction = " << s.cpu_cpi << "\n";
         f << "; volume in percent, 0-200: above 100 is louder than the original\n";
         f << "volume = " << s.volume << "\n";
+        f << "; online: the music and the sound effects, in percent of volume, 0-100 (also in the battle's menu)\n";
+        f << "music_volume = " << s.music_volume << "\n";
+        f << "effects_volume = " << s.effects_volume << "\n";
         f << "; smoother sound: cubic interpolation of the game's samples (what you hear only; the game runs the same)\n";
         f << "smooth_sound = " << b(s.smooth_sound) << "\n";
         f << "; emulate a multitap on port 1 for 4 players\n";
@@ -299,7 +306,8 @@ bool settings_save(const std::string& path) {
         f << "match_server = " << s.match_server << "\n";
         f << "log_level = " << s.log_level << "\n\n";
         f << "; buttons (the launcher's Buttons tab): key_* = up to two keys, comma-separated (A-Z, 0-9, Up, Down, Left,\n";
-        f << "; Right, Enter, Space, Backspace, Tab, Left Shift, Right Ctrl, Num 0, Comma, Page Up...) or none; pad_* = the\n";
+        f << "; Right, Enter, Space, Escape, Backspace, Tab, Left Shift, Right Ctrl, Num 0, Comma, Page Up..., the mouse:\n";
+        f << "; Mouse Left, Mouse Right, Mouse Middle, Mouse 4, Mouse 5, Wheel, Wheel Up, Wheel Down) or none; pad_* = the\n";
         f << "; controller button: south, east, west, north, back, start, left_shoulder, right_shoulder, left_trigger,\n";
         f << "; right_trigger, left_stick, right_stick, dpad_up, dpad_down, dpad_left, dpad_right or none\n";
         for (int a = 0; a < BA_COUNT; a++) {

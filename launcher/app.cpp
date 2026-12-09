@@ -32,7 +32,7 @@
 
 static const float kWinW = 1040, kWinH = 680;  // DIPs
 static const float kNavW = 248, kFooterH = 80;
-enum { TIMER_POLL = 1, TIMER_SNACK, TIMER_PROGRESS, TIMER_DLG_PAD, TIMER_ROOM, TIMER_PICS, TIMER_EDITOR };
+enum { TIMER_POLL = 1, TIMER_SNACK, TIMER_PROGRESS, TIMER_DLG_PAD, TIMER_ROOM, TIMER_PICS, TIMER_EDITOR, TIMER_PREP };
 
 // ---------------------------------------------------------------- text helpers
 static std::wstring file_name(const std::wstring& p) {
@@ -302,6 +302,9 @@ static void refresh_all() {
 }
 
 static void play();
+#ifdef __linux__
+static void prepare_if_missing(); // the game made from the disc (a package with no game)
+#endif
 static void choose_disc() { plat::choose_disc(); }
 
 // the .cue that lists this track file, in its folder ("" if none): a .bin was picked instead of its .cue
@@ -344,6 +347,9 @@ void app_disc_chosen(const std::wstring& picked) {
     if (s_disc.state == 2) snack(L"That disc isn't a Team Buddies disc this port knows. " + s_disc.detail);
     plat::redraw();
     if (s_play_after_choose && (s_disc.state == 1 || s_disc.state == 2)) { s_play_after_choose = false; play(); }
+#ifdef __linux__
+    else prepare_if_missing();
+#endif
 }
 
 // ---------------------------------------------------------------- game process
@@ -365,6 +371,77 @@ static std::wstring game_name() {
     return name;
 }
 
+#ifdef __linux__
+// A package made by tools/package_linux_kit.sh holds no game, only the port's source (source/ next to the launcher):
+// the game is made here from the player's own disc by source/tools/prepare_game.sh, which installs what the build
+// needs (pkexec pacman on Arch) and builds it. Its log's PROGRESS lines feed the Play page's bar, a NEEDS line is the
+// command the player has to run when the packages could not be installed.
+enum { PREP_IDLE, PREP_RUNNING, PREP_FAILED };
+static int s_prep;
+static long long s_prep_h;
+static int s_prep_pct;
+static std::wstring s_prep_step, s_prep_need, s_prep_err;
+static std::wstring prep_script() { return s_dir + L"source/tools/prepare_game.sh"; }
+static std::wstring prep_log() { return s_dir + L"prepare_game.log"; }
+static bool can_prepare() { return s_disc.state == 1 && s_disc.known && exists(prep_script()); }
+
+static void prepare_game() {
+    if (s_prep == PREP_RUNNING || !can_prepare()) return;
+    s_prep_need.clear();
+    s_prep_err.clear();
+    s_prep_pct = 0;
+    s_prep_step = L"Getting ready";
+    const std::vector<std::string> args = {plat::to_utf8(prep_script()), plat::to_utf8(plat::from_ini_path(g_settings.disc)),
+                                           plat::to_utf8(s_dir), plat::to_utf8(game_name())};
+    s_prep_h = plat::bg_start(L"/bin/sh", s_dir, args, {}, prep_log());
+    if (!s_prep_h) {
+        s_prep = PREP_FAILED;
+        s_prep_err = L"The build couldn't start";
+        return;
+    }
+    s_prep = PREP_RUNNING;
+    s_page = 0; // the Play page shows the bar
+    plat::set_timer(TIMER_PREP, 500);
+    plat::redraw();
+}
+
+// a recognised disc whose game is not in the folder: make it
+static void prepare_if_missing() {
+    if (can_prepare() && !exists(s_dir + game_name())) prepare_game();
+}
+
+static void prep_tick() {
+    std::string last;
+    if (FILE* f = plat::open_file(prep_log(), "rb")) {
+        char buf[1024];
+        while (fgets(buf, sizeof buf, f)) {
+            std::string l = buf;
+            while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+            if (l.rfind("PROGRESS ", 0) == 0) {
+                s_prep_pct = std::clamp(atoi(l.c_str() + 9), 0, 100);
+                const size_t sp = l.find(' ', 9);
+                s_prep_step = sp == std::string::npos ? L"" : plat::from_utf8(l.substr(sp + 1));
+            } else if (l.rfind("NEEDS ", 0) == 0) s_prep_need = plat::from_utf8(l.substr(6));
+            else if (!l.empty()) last = l;
+        }
+        fclose(f);
+    }
+    int code = -1;
+    if (plat::bg_running(s_prep_h, &code)) { plat::redraw(); return; }
+    plat::kill_timer(TIMER_PREP);
+    plat::bg_stop(s_prep_h);
+    s_prep_h = 0;
+    if (code == 0 && exists(s_dir + game_name())) {
+        s_prep = PREP_IDLE;
+        snack(L"The game is ready. Have fun!");
+    } else {
+        s_prep = PREP_FAILED;
+        s_prep_err = plat::from_utf8(last);
+    }
+    plat::redraw();
+}
+#endif
+
 // args: the ONLINE page's room to go to (none: the game as usual); hide: the launcher hides at once
 static void start(const std::vector<std::string>& args, bool hide) {
     if (s_game) return;
@@ -373,6 +450,13 @@ static void start(const std::vector<std::string>& args, bool hide) {
     const std::wstring name = game_name();
     const std::wstring exe = s_dir + name;
     if (!exists(exe)) {
+#ifdef __linux__
+        if (can_prepare()) { // made from the disc first; the player starts it again once it is ready
+            prepare_game();
+            snack(L"Making the game from your disc first. It takes a few minutes.");
+            return;
+        }
+#endif
         snack(s_disc.known && s_disc.known->exe_suffix[0]
                   ? L"This folder has no game for the " + std::wstring(s_disc.known->region) + L" disc (" + name + L" is missing)."
                   : name + L" is missing from this folder.");
@@ -512,6 +596,9 @@ static void install_worker() {
 
 static void check_updates(bool quiet = false) {
     if (s_update == UPD_CHECKING || s_update == UPD_INSTALLING || s_update == UPD_RESTARTING) return;
+#ifdef __linux__
+    if (exists(prep_script())) return; // a package that makes its game here: a release would replace it with another build
+#endif
     s_update = UPD_CHECKING;
     s_update_quiet = quiet;
     if (!plat::run_thread(check_worker)) s_update = quiet ? UPD_IDLE : UPD_FAILED;
@@ -594,8 +681,8 @@ enum Ids { // widget ids (segmented buttons use id*32+segment, keep these below 
     ID_DISPLAY = 50, ID_WINSIZE, ID_ASPECT, ID_SCALING, ID_WIDESCREEN, ID_SHOWFPS, ID_FSRES, ID_HUDSCALE,
     ID_SKIPINTRO = 60, ID_CPU, ID_VOLUME, ID_MULTITAP, ID_DISCORD, ID_SMOOTH, ID_LANGUAGE,
     ID_ICONS = 70, ID_VIBRATION, ID_ANALOG,
-    ID_UPDATE = 80, ID_UPDATE_AUTO, ID_UPDATE_PAGE, ID_UPDATE_BAR,
-    ID_BIND_DEV = 90, ID_BIND = 100, // ID_BIND + action * 8 + 0/1: key slots, 2/3: their clear buttons, 4: controller
+    ID_UPDATE = 80, ID_UPDATE_AUTO, ID_UPDATE_PAGE, ID_UPDATE_BAR, ID_PREP_BAR,
+    ID_BIND_DEV = 90, ID_BIND_MODERN, ID_BIND_CLASSIC, ID_BIND = 100, // ID_BIND + action * 8 + 0/1: key slots, 2/3: their clear buttons, 4: controller
     ID_HUDSTYLE = 58,
     ID_ONLINE = 800, ID_ONL_QUICK, ID_ONL_PUBLIC, ID_ONL_PRIVATE, ID_ONL_JOIN, ID_ONL_CODE, ID_ONL_NAME,
     ID_ONL_ROOM = 810, // + 0..11: the listed rooms' Join buttons
@@ -622,6 +709,9 @@ static void update_panel() {
     for (size_t i; (i = date.find(L"  ")) != std::wstring::npos;) date.erase(i, 1);
     std::wstring ver = (s_version.empty() ? L"" : L"v" + s_version + L" · ") + L"built " + date;
     text(ver, {28, bottom - 34, kNavW - 40, 20}, F_BODY_SMALL, col::alpha(col::on_surface_variant, 0.7f));
+#ifdef __linux__
+    if (exists(prep_script())) return; // no updates (check_updates)
+#endif
     const u32 ink = col::on_tertiary_container, ink2 = col::alpha(col::on_tertiary_container, 0.8f);
     if (s_update == UPD_AVAILABLE) {
         Rc c = {16, bottom - 164, kNavW - 32, 124};
@@ -729,7 +819,10 @@ static void footer() {
     text(d, {52, f.y + 40, W - bw - cw - 120, 20}, F_BODY_SMALL, col::on_surface_variant);
     if (button_outlined(ID_CHOOSE, {W - 28 - bw - 12 - cw, f.y + 18, cw, 44}, L"Choose disc", ic::disc)) choose_disc();
     const bool updating = s_update == UPD_INSTALLING || s_update == UPD_RESTARTING; // the game's files may be mid-swap
-    const bool can_play = (s_disc.state == 1 || s_disc.state == 2) && !updating;
+    bool can_play = (s_disc.state == 1 || s_disc.state == 2) && !updating;
+#ifdef __linux__
+    can_play = can_play && s_prep != PREP_RUNNING;
+#endif
     if (button_hero(ID_PLAY, {W - 28 - bw, f.y + 14, bw, 52}, L"Play", ic::play, can_play)) play();
 }
 
@@ -826,14 +919,16 @@ static void keycaps(float x, float y, const std::vector<std::wstring>& keys, con
     text(action, {kx + 6, y, x + colw - kx - 10, 26}, F_BODY_SMALL, col::on_surface_variant);
 }
 
-// the keys on BindAction a (the first only unless all), arrows as arrows
-static std::vector<std::wstring> keys_of(int a, bool all = false) {
+// the keys on BindAction a (the first only unless all), arrows as arrows, long names as their caps
+static std::vector<std::wstring> keys_of(int a, bool all = false, bool mouse = true) {
     std::vector<std::wstring> v;
     for (int i = 0; i < (all ? BIND_KEYS : 1); i++) {
         const int k = g_settings.bind.key[a][i];
-        if (k < 0 || k >= KEY_COUNT) continue;
+        if (k < 0 || k >= KEY_COUNT || (!mouse && key_mouse(k))) continue;
         const std::string n = key_info(k).name;
-        v.push_back(n == "Up" ? L"↑" : n == "Down" ? L"↓" : n == "Left" ? L"←" : n == "Right" ? L"→" : plat::from_utf8(n));
+        v.push_back(n == "Up" ? L"↑" : n == "Down" ? L"↓" : n == "Left" ? L"←" : n == "Right" ? L"→"
+                    : plat::from_utf8(n.size() > 6 ? key_info(k).cap : n.c_str())); // long names as caps: SHIFT, LMB, ESC
+
     }
     return v;
 }
@@ -841,6 +936,79 @@ static std::vector<std::wstring> keys_of(std::initializer_list<int> as) {
     std::vector<std::wstring> v;
     for (int a : as) for (auto& k : keys_of(a)) v.push_back(k);
     return v;
+}
+
+// the Play page's controls, as teambuddies.ini has them (Settings, Buttons): the keyboard's keys in two columns, and
+// a drawing of the mouse with what its buttons and wheel do pointed at them
+static const struct { int a; const wchar_t* does; } kLegend[] = {
+    {-1, L"Move"}, {BA_CROSS, L"Jump"}, {BA_SQUARE, L"Fire, pick up"}, {BA_R1, L"Lock on"},
+    {BA_TRIANGLE, L"Switch buddy"}, {BA_CIRCLE, L"Action"}, {BA_L1, L"Orders"}, {BA_L2, L"Build"},
+    {BA_R2, L"Binoculars"}, {BA_SELECT, L"Rotate view"}, {BA_START, L"Pause"}};
+
+// what the mouse key m (key_mouse) does, "" if nothing; the wheel's either way counts for up and down too
+static std::wstring mouse_does(int m) {
+    for (int a = 0; a < BA_FAST; a++)
+        for (int k : g_settings.bind.key[a]) {
+            const int km = key_mouse(k);
+            if (km == m || (km == 6 && (m == 7 || m == 8))) {
+                for (auto& l : kLegend) if (l.a == a) return l.does;
+                return bind_action(a).does;
+            }
+        }
+    return L"";
+}
+
+static void controls_legend(float cx, float cw) {
+    using namespace ui;
+    const float kw = cw * 0.62f, colw = kw / 2, pitch = 31;
+    text(L"Keyboard", {cx, 364, kw, 22}, F_LABEL, col::tertiary);
+    int n = 0;
+    for (auto& l : kLegend) {
+        std::vector<std::wstring> k = l.a < 0 ? keys_of({BA_UP, BA_LEFT, BA_DOWN, BA_RIGHT}) : keys_of(l.a, true, false);
+        if (l.a >= 0 && k.empty()) continue; // on the mouse only: the drawing shows it
+        keycaps(cx + n % 2 * colw, 392 + n / 2 * pitch, k, l.does, colw);
+        n++;
+    }
+    // the mouse: a body with its two buttons and the wheel, each in its own colour with a line to what it does
+    const float x0 = cx + kw + 16, w = cw - kw - 16, mx = x0 + w / 2, my = 462, bw = 76, bh = 118;
+    text(L"Mouse", {x0, 364, w, 22}, F_LABEL, col::tertiary);
+    const u32 c_left = 0xFFE7A0DA, c_right = 0xFF8FB8F0, c_wheel = 0xFF7FD4B0;
+    const std::wstring left = mouse_does(1), right = mouse_does(3), mid = mouse_does(2);
+    const std::wstring up = mouse_does(7), down = mouse_does(8);
+    const std::wstring scroll = up == down ? up : up.empty() ? down : down.empty() ? up : up + L" / " + down;
+    fill({mx - bw / 2, my, bw, bh}, col::surface_high, bw / 2);
+    stroke({mx - bw / 2, my, bw, bh}, col::outline, bw / 2, 1.5f);
+    line(mx - bw / 2 + 3, my + 50, mx + bw / 2 - 3, my + 50, col::outline, 1.5f); // where the buttons end
+    line(mx, my + 2, mx, my + 50, col::outline, 1.5f);
+    if (!left.empty()) fill({mx - bw / 2 + 6, my + 6, bw / 2 - 12, 40}, col::alpha(c_left, 0.85f), 13);
+    if (!right.empty()) fill({mx + 6, my + 6, bw / 2 - 12, 40}, col::alpha(c_right, 0.85f), 13);
+    fill({mx - 6, my + 12, 12, 26}, !scroll.empty() || !mid.empty() ? c_wheel : col::outline_variant, 6);
+    stroke({mx - 6, my + 12, 12, 26}, col::surface, 6, 1.5f);
+    const float lw = mx - bw / 2 - 14 - x0; // the room either side of the mouse for a label
+    auto callout = [&](const std::wstring& does, const wchar_t* part, u32 c, float px, float py, bool on_left) {
+        if (does.empty()) return;
+        const float ex = on_left ? mx - bw / 2 - 10 : mx + bw / 2 + 10, ly = py + 34;
+        line(px, py, px, ly, c, 1.5f);
+        line(px, ly, ex, ly, c, 1.5f);
+        circle(px, py, 3, c);
+        const Rc r = {on_left ? x0 : ex + 4, ly - 20, lw, 20};
+        text(part, r, F_LABEL_SMALL, c, on_left ? A_RIGHT : A_LEFT);
+        text(does, {r.x, ly + 2, lw, 40}, F_BODY_SMALL, col::on_surface, on_left ? A_RIGHT : A_LEFT, true);
+    };
+    callout(left, L"LEFT CLICK", c_left, mx - bw / 4 - 2, my + 26, true);
+    callout(right, L"RIGHT CLICK", c_right, mx + bw / 4 + 2, my + 26, false);
+    // the wheel: turned and pressed, above the mouse
+    if (!scroll.empty() || !mid.empty()) {
+        line(mx, my + 12, mx, my - 6, c_wheel, 1.5f);
+        text(L"WHEEL", {x0, my - 62, w, 18}, F_LABEL_SMALL, c_wheel, A_CENTER);
+        float y = my - 44;
+        if (!scroll.empty()) { text(L"Scroll: " + scroll, {x0, y, w, 18}, F_BODY_SMALL, col::on_surface, A_CENTER); y += 18; }
+        if (!mid.empty()) text(L"Press: " + mid, {x0, y, w, 18}, F_BODY_SMALL, col::on_surface, A_CENTER);
+    }
+    std::wstring side; // the side buttons, if the ini puts them on something
+    if (!mouse_does(4).empty()) side = L"Back button: " + mouse_does(4);
+    if (!mouse_does(5).empty()) side += (side.empty() ? L"" : L"   ") + std::wstring(L"Forward: ") + mouse_does(5);
+    if (!side.empty()) text(side, {x0, my + bh + 8, w, 20}, F_BODY_SMALL, col::on_surface_variant, A_CENTER);
 }
 
 static void page_play() {
@@ -863,8 +1031,27 @@ static void page_play() {
         head = L"Can't find your disc.";
         sub = L"The disc image isn't where it used to be. Choose it again down below.";
     }
+#ifdef __linux__
+    if (s_prep == PREP_RUNNING) {
+        head = L"Making the game from your disc.";
+        sub = s_prep_step + L" (" + std::to_wstring(s_prep_pct) + L"%). It takes a few minutes, once.";
+    } else if (s_prep == PREP_FAILED && !s_prep_need.empty()) {
+        head = L"A few packages are missing.";
+        sub = L"Run this in a terminal, then press Play: " + s_prep_need;
+    } else if (s_prep == PREP_FAILED) {
+        head = L"Couldn't make the game.";
+        sub = (s_prep_err.empty() ? L"The build stopped" : s_prep_err) + L". Press Play to try again.";
+    }
+#endif
     text(head, {cx, 30, cw, 56}, F_DISPLAY, col::on_surface);
     text(sub, {cx, 86, cw, 22}, F_BODY, col::on_surface_variant);
+#ifdef __linux__
+    if (s_prep == PREP_RUNNING) {
+        const Rc bar = {cx, 114, cw, 4};
+        fill(bar, col::alpha(col::primary, 0.24f), 2);
+        fill({bar.x, bar.y, std::max(4.0f, bar.w * anim(ID_PREP_BAR, s_prep_pct / 100.0f, 12)), bar.h}, col::primary, 2);
+    }
+#endif
 
     // who can play on this PC right now: the keyboard is player 1 and shares it with the first controller; every
     // controller after that is the next player, up to two, or four with the multitap
@@ -937,18 +1124,7 @@ static void page_play() {
     text(L"Open folder", {sc.r() - 112, sc.y, 100, sc.h}, F_LABEL, col::primary);
     if (clicked(ID_SAVES, sc)) open_saves();
 
-    text(L"On the keyboard", {cx, 364, cw, 22}, F_LABEL, col::tertiary);
-    float colw = cw / 3;
-    // as teambuddies.ini has them (Settings, Buttons)
-    keycaps(cx, 392, keys_of({BA_LEFT, BA_UP, BA_RIGHT, BA_DOWN}), L"D-pad", colw);
-    keycaps(cx + colw, 392, keys_of(BA_CROSS), L"Cross", colw);
-    keycaps(cx + 2 * colw, 392, keys_of(BA_CIRCLE), L"Circle", colw);
-    keycaps(cx, 424, keys_of(BA_SQUARE), L"Square", colw);
-    keycaps(cx + colw, 424, keys_of(BA_TRIANGLE), L"Triangle", colw);
-    keycaps(cx + 2 * colw, 424, keys_of(BA_START), L"Start", colw);
-    keycaps(cx, 456, keys_of({BA_L1, BA_R1}), L"L1 / R1", colw);
-    keycaps(cx + colw, 456, keys_of({BA_L2, BA_R2}), L"L2 / R2", colw);
-    keycaps(cx + 2 * colw, 456, keys_of(BA_SELECT), L"Select", colw);
+    controls_legend(cx, cw);
 }
 
 static const struct { int w, h; } kSizes[] = {{960, 720}, {1280, 960}, {1440, 1080}, {1600, 1200}, {1920, 1440},
@@ -1032,8 +1208,13 @@ static int s_bind_dev;            // what the Buttons tab shows: 0 = the keyboar
 static int s_cap_action = -1;     // the key slot waiting for its key (action, slot); -1 = none
 static int s_cap_slot;
 
-static std::wstring key_wname(int k) { return k >= 0 && k < KEY_COUNT ? plat::from_utf8(key_info(k).name) : L""; }
-static std::wstring act_name(int a) { return bind_action(a).name; }
+static std::wstring key_wname(int k) { // the mouse's as a player says them
+    static const wchar_t* const mouse[] = {L"", L"Left click", L"Wheel click", L"Right click", L"Back button",
+                                           L"Fwd button", L"Wheel", L"Wheel up", L"Wheel down"};
+    if (const int m = key_mouse(k)) return mouse[m];
+    return k >= 0 && k < KEY_COUNT ? plat::from_utf8(key_info(k).name) : L"";
+}
+static std::wstring act_name(int a) { return bind_action(a).does; }
 
 static void compact_keys(int a) { // an emptied first slot takes the second's key
     int* k = g_settings.bind.key[a];
@@ -1074,16 +1255,21 @@ static void bind_pad(int a, int p) {
     snack(msg + L".");
 }
 
-bool app_key_capture(int key, bool escape) {
+bool app_key_capture(int key, bool) {
     if (s_cap_action < 0) return false;
     const int a = s_cap_action, i = s_cap_slot;
-    if (escape) s_cap_action = -1;
-    else if (key < 0) snack(L"That key stays the game's own (Esc, F1 to F12). Press another, or Esc to keep the old one.");
+    if (key < 0) snack(L"That key stays the game's own (F1 to F12). Press another, or click elsewhere to keep the old one.");
     else {
         s_cap_action = -1;
         if (g_settings.bind.key[a][i] != key && g_settings.bind.key[a][1 - i] != key) bind_key(a, i, key);
     }
     plat::redraw();
+    return true;
+}
+
+bool app_mouse_capture(int m) {
+    if (s_cap_action < 0) return false;
+    app_key_capture(key_by_mouse(m), false);
     return true;
 }
 
@@ -1126,7 +1312,7 @@ static bool key_chip(int a, int i, Rc r) {
     if (wait) {
         fill(r, col::primary_container, 8);
         stroke(r, col::primary, 8, 2);
-        text(L"Press a key", r.inset(10, 0), F_LABEL_SMALL, col::on_primary_container, A_CENTER);
+        text(L"Key or click", r.inset(6, 0), F_LABEL_SMALL, col::on_primary_container, A_CENTER);
     } else if (k >= 0) {
         stroke(r, col::outline_variant, 8, 1);
         state_layer(r, id, col::on_surface, 8);
@@ -1137,9 +1323,9 @@ static bool key_chip(int a, int i, Rc r) {
         text(L"Add key", r, F_LABEL_SMALL, col::on_surface_variant, A_CENTER);
     }
     if (clicked(id, r)) {
-        s_cap_action = wait ? -1 : a; // a second click: never mind
-        s_cap_slot = i;
         hit = true;
+        if (wait) app_mouse_capture(1); // clicked on while waiting: the left mouse button is the new key
+        else { s_cap_action = a; s_cap_slot = i; }
         request_frame();
     }
     if (!wait && k >= 0) { // the clear button, drawn (and asked) after the chip so it takes its own clicks
@@ -1164,9 +1350,22 @@ static void tab_buttons() {
     const float cx = content_x(), cw = content_w();
     std::vector<std::wstring> dev = {L"Keyboard", L"Controller"};
     if (segmented(ID_BIND_DEV, {cx, 198, segmented_width(dev), 40}, dev, s_bind_dev)) s_cap_action = -1;
-    text(s_bind_dev == 0 ? L"Click a key, then press the new one. Esc keeps the old one."
+    float tw = cw - segmented_width(dev) - 20;
+    if (s_bind_dev == 0) { // the two sets of keys: Modern (WASD and the mouse) and Classic (the game's first keys)
+        const float wm = text_width(L"Modern", F_LABEL) + 48, wc = text_width(L"Classic", F_LABEL) + 48;
+        const bool modern = button_tonal(ID_BIND_MODERN, {cx + cw - wc - 8 - wm, 198, wm, 40}, L"Modern");
+        const bool classic = button_tonal(ID_BIND_CLASSIC, {cx + cw - wc, 198, wc, 40}, L"Classic");
+        if (modern || classic) {
+            bind_keys_preset(g_settings.bind.key, classic);
+            s_cap_action = -1;
+            save();
+            snack(classic ? L"Classic keys: the arrows, Z, X, A, S, Q, W, E, R." : L"Modern keys: WASD, Space and the mouse.");
+        }
+        tw -= wm + wc + 28;
+    }
+    text(s_bind_dev == 0 ? L"Click a slot, then a key or mouse button."
                          : L"Every controller plays with these; the left stick always walks.",
-         {cx + segmented_width(dev) + 20, 198, cw - segmented_width(dev) - 20, 40}, F_BODY_SMALL, col::on_surface_variant);
+         {cx + segmented_width(dev) + 20, 198, tw, 40}, F_BODY_SMALL, col::on_surface_variant);
     // two columns: the d-pad, the face buttons and Start; Select, the shoulders and the sticks (fast-forward: ini only)
     const float y0 = 256, pitch = std::min(40.0f, std::floor((H - kFooterH - 8 - y0) / 9)), colw = (cw - 32) / 2;
     static const int order[2][9] = {{BA_UP, BA_DOWN, BA_LEFT, BA_RIGHT, BA_CROSS, BA_CIRCLE, BA_SQUARE, BA_TRIANGLE, BA_START},
@@ -3517,6 +3716,9 @@ void app_timer(int id) {
     if (id == TIMER_ROOM) { room_tick(); return; }
     if (id == TIMER_PICS) { plat::redraw(); return; } // the map pictures are being made: read them when they are
     if (id == TIMER_EDITOR) { ed_tick(); return; }     // the level editor's next step
+#ifdef __linux__
+    if (id == TIMER_PREP) { prep_tick(); return; }     // the game being made from the disc
+#endif
     plat::redraw();
 }
 
@@ -3557,5 +3759,8 @@ bool app_can_close() {
 
 void app_shutdown() {
     ed_stop(); // the editor's server goes with the launcher
+#ifdef __linux__
+    plat::bg_stop(s_prep_h); // and a game being made: the next start begins it again
+#endif
     SDL_Quit();
 }
