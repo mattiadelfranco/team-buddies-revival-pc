@@ -595,7 +595,7 @@ enum Ids { // widget ids (segmented buttons use id*32+segment, keep these below 
     ID_SKIPINTRO = 60, ID_CPU, ID_VOLUME, ID_MULTITAP, ID_DISCORD, ID_SMOOTH, ID_LANGUAGE,
     ID_ICONS = 70, ID_VIBRATION, ID_ANALOG,
     ID_UPDATE = 80, ID_UPDATE_AUTO, ID_UPDATE_PAGE, ID_UPDATE_BAR,
-    ID_BIND_DEV = 90, ID_BIND = 100, // ID_BIND + action * 8 + 0/1: key slots, 2/3: their clear buttons, 4: controller
+    ID_BIND_DEV = 90, ID_BIND_MODERN, ID_BIND_CLASSIC, ID_BIND = 100, // ID_BIND + action * 8 + 0/1: key slots, 2/3: their clear buttons, 4: controller
     ID_HUDSTYLE = 58,
     ID_ONLINE = 800, ID_ONL_QUICK, ID_ONL_PUBLIC, ID_ONL_PRIVATE, ID_ONL_JOIN, ID_ONL_CODE, ID_ONL_NAME,
     ID_ONL_ROOM = 810, // + 0..11: the listed rooms' Join buttons
@@ -826,14 +826,16 @@ static void keycaps(float x, float y, const std::vector<std::wstring>& keys, con
     text(action, {kx + 6, y, x + colw - kx - 10, 26}, F_BODY_SMALL, col::on_surface_variant);
 }
 
-// the keys on BindAction a (the first only unless all), arrows as arrows
+// the keys on BindAction a (the first only unless all), arrows as arrows, long names as their caps
 static std::vector<std::wstring> keys_of(int a, bool all = false) {
     std::vector<std::wstring> v;
     for (int i = 0; i < (all ? BIND_KEYS : 1); i++) {
         const int k = g_settings.bind.key[a][i];
         if (k < 0 || k >= KEY_COUNT) continue;
         const std::string n = key_info(k).name;
-        v.push_back(n == "Up" ? L"↑" : n == "Down" ? L"↓" : n == "Left" ? L"←" : n == "Right" ? L"→" : plat::from_utf8(n));
+        v.push_back(n == "Up" ? L"↑" : n == "Down" ? L"↓" : n == "Left" ? L"←" : n == "Right" ? L"→"
+                    : plat::from_utf8(n.size() > 6 ? key_info(k).cap : n.c_str())); // long names as caps: SHIFT, LMB, ESC
+
     }
     return v;
 }
@@ -937,18 +939,16 @@ static void page_play() {
     text(L"Open folder", {sc.r() - 112, sc.y, 100, sc.h}, F_LABEL, col::primary);
     if (clicked(ID_SAVES, sc)) open_saves();
 
-    text(L"On the keyboard", {cx, 364, cw, 22}, F_LABEL, col::tertiary);
+    text(L"On the keyboard and mouse", {cx, 364, cw, 22}, F_LABEL, col::tertiary);
     float colw = cw / 3;
-    // as teambuddies.ini has them (Settings, Buttons)
-    keycaps(cx, 392, keys_of({BA_LEFT, BA_UP, BA_RIGHT, BA_DOWN}), L"D-pad", colw);
-    keycaps(cx + colw, 392, keys_of(BA_CROSS), L"Cross", colw);
-    keycaps(cx + 2 * colw, 392, keys_of(BA_CIRCLE), L"Circle", colw);
-    keycaps(cx, 424, keys_of(BA_SQUARE), L"Square", colw);
-    keycaps(cx + colw, 424, keys_of(BA_TRIANGLE), L"Triangle", colw);
-    keycaps(cx + 2 * colw, 424, keys_of(BA_START), L"Start", colw);
-    keycaps(cx, 456, keys_of({BA_L1, BA_R1}), L"L1 / R1", colw);
-    keycaps(cx + colw, 456, keys_of({BA_L2, BA_R2}), L"L2 / R2", colw);
-    keycaps(cx + 2 * colw, 456, keys_of(BA_SELECT), L"Select", colw);
+    // what each key does in a battle, as teambuddies.ini has them (Settings, Buttons)
+    static const struct { int a; const wchar_t* does; } rows[] = {
+        {-1, L"Move"}, {BA_CROSS, L"Jump"}, {BA_SQUARE, L"Fire, pick up"}, {BA_R1, L"Lock on"},
+        {BA_TRIANGLE, L"Switch buddy"}, {BA_CIRCLE, L"Action"}, {BA_L1, L"Orders"}, {BA_L2, L"Build"},
+        {BA_R2, L"Binoculars"}, {BA_SELECT, L"Rotate view"}, {BA_START, L"Pause"}};
+    for (int n = 0; n < (int)(sizeof rows / sizeof rows[0]); n++)
+        keycaps(cx + n % 3 * colw, 392 + n / 3 * 32.0f,
+                rows[n].a < 0 ? keys_of({BA_UP, BA_LEFT, BA_DOWN, BA_RIGHT}) : keys_of(rows[n].a, true), rows[n].does, colw);
 }
 
 static const struct { int w, h; } kSizes[] = {{960, 720}, {1280, 960}, {1440, 1080}, {1600, 1200}, {1920, 1440},
@@ -1033,7 +1033,7 @@ static int s_cap_action = -1;     // the key slot waiting for its key (action, s
 static int s_cap_slot;
 
 static std::wstring key_wname(int k) { return k >= 0 && k < KEY_COUNT ? plat::from_utf8(key_info(k).name) : L""; }
-static std::wstring act_name(int a) { return bind_action(a).name; }
+static std::wstring act_name(int a) { return bind_action(a).does; }
 
 static void compact_keys(int a) { // an emptied first slot takes the second's key
     int* k = g_settings.bind.key[a];
@@ -1074,16 +1074,21 @@ static void bind_pad(int a, int p) {
     snack(msg + L".");
 }
 
-bool app_key_capture(int key, bool escape) {
+bool app_key_capture(int key, bool) {
     if (s_cap_action < 0) return false;
     const int a = s_cap_action, i = s_cap_slot;
-    if (escape) s_cap_action = -1;
-    else if (key < 0) snack(L"That key stays the game's own (Esc, F1 to F12). Press another, or Esc to keep the old one.");
+    if (key < 0) snack(L"That key stays the game's own (F1 to F12). Press another, or click elsewhere to keep the old one.");
     else {
         s_cap_action = -1;
         if (g_settings.bind.key[a][i] != key && g_settings.bind.key[a][1 - i] != key) bind_key(a, i, key);
     }
     plat::redraw();
+    return true;
+}
+
+bool app_mouse_capture(int m) {
+    if (s_cap_action < 0) return false;
+    app_key_capture(key_by_mouse(m), false);
     return true;
 }
 
@@ -1126,20 +1131,20 @@ static bool key_chip(int a, int i, Rc r) {
     if (wait) {
         fill(r, col::primary_container, 8);
         stroke(r, col::primary, 8, 2);
-        text(L"Press a key", r.inset(10, 0), F_LABEL_SMALL, col::on_primary_container, A_CENTER);
+        text(L"Key or click", r.inset(6, 0), F_LABEL_SMALL, col::on_primary_container, A_CENTER);
     } else if (k >= 0) {
         stroke(r, col::outline_variant, 8, 1);
         state_layer(r, id, col::on_surface, 8);
-        text(key_wname(k), {r.x + 12, r.y, r.w - 40, r.h}, F_LABEL_SMALL, col::on_surface);
+        text(key_mouse(k) ? plat::from_utf8(key_info(k).cap) : key_wname(k), {r.x + 12, r.y, r.w - 40, r.h}, F_LABEL_SMALL, col::on_surface); // LMB, WHEEL
     } else {
         stroke(r, col::alpha(col::outline_variant, 0.6f), 8, 1);
         state_layer(r, id, col::on_surface, 8);
         text(L"Add key", r, F_LABEL_SMALL, col::on_surface_variant, A_CENTER);
     }
     if (clicked(id, r)) {
-        s_cap_action = wait ? -1 : a; // a second click: never mind
-        s_cap_slot = i;
         hit = true;
+        if (wait) app_mouse_capture(1); // clicked on while waiting: the left mouse button is the new key
+        else { s_cap_action = a; s_cap_slot = i; }
         request_frame();
     }
     if (!wait && k >= 0) { // the clear button, drawn (and asked) after the chip so it takes its own clicks
@@ -1164,9 +1169,22 @@ static void tab_buttons() {
     const float cx = content_x(), cw = content_w();
     std::vector<std::wstring> dev = {L"Keyboard", L"Controller"};
     if (segmented(ID_BIND_DEV, {cx, 198, segmented_width(dev), 40}, dev, s_bind_dev)) s_cap_action = -1;
-    text(s_bind_dev == 0 ? L"Click a key, then press the new one. Esc keeps the old one."
+    float tw = cw - segmented_width(dev) - 20;
+    if (s_bind_dev == 0) { // the two sets of keys: Modern (WASD and the mouse) and Classic (the game's first keys)
+        const float wm = text_width(L"Modern", F_LABEL) + 48, wc = text_width(L"Classic", F_LABEL) + 48;
+        const bool modern = button_tonal(ID_BIND_MODERN, {cx + cw - wc - 8 - wm, 198, wm, 40}, L"Modern");
+        const bool classic = button_tonal(ID_BIND_CLASSIC, {cx + cw - wc, 198, wc, 40}, L"Classic");
+        if (modern || classic) {
+            bind_keys_preset(g_settings.bind.key, classic);
+            s_cap_action = -1;
+            save();
+            snack(classic ? L"Classic keys: the arrows, Z, X, A, S, Q, W, E, R." : L"Modern keys: WASD, Space and the mouse.");
+        }
+        tw -= wm + wc + 28;
+    }
+    text(s_bind_dev == 0 ? L"Click a slot, then press a key or click it with a mouse button or the wheel."
                          : L"Every controller plays with these; the left stick always walks.",
-         {cx + segmented_width(dev) + 20, 198, cw - segmented_width(dev) - 20, 40}, F_BODY_SMALL, col::on_surface_variant);
+         {cx + segmented_width(dev) + 20, 198, tw, 40}, F_BODY_SMALL, col::on_surface_variant);
     // two columns: the d-pad, the face buttons and Start; Select, the shoulders and the sticks (fast-forward: ini only)
     const float y0 = 256, pitch = std::min(40.0f, std::floor((H - kFooterH - 8 - y0) / 9)), colw = (cw - 32) / 2;
     static const int order[2][9] = {{BA_UP, BA_DOWN, BA_LEFT, BA_RIGHT, BA_CROSS, BA_CIRCLE, BA_SQUARE, BA_TRIANGLE, BA_START},
