@@ -443,13 +443,26 @@ static void w2_box(const W2Prim& p, float& x0, float& y0, float& x1, float& y1, 
     }
 }
 
-// the game's build icon, left of the pods (build_hud.cpp's boxes stand in for it while they are shown)
-static bool w2_build_icon(const W2Prim& p) {
-    if (!(p.flags & PF_TEXTURED)) return false;
-    float x0, y0, x1, y1;
-    int u0, v0;
-    w2_box(p, x0, y0, x1, y1, u0, v0);
-    return build_hud_game_icon(p.ds.texpage, p.ds.clut, u0, v0);
+// a HUD primitive as hud_modern.cpp redraws the pods from it
+static PodPrim w2_pod_prim(const W2Prim& p) {
+    PodPrim q{};
+    q.ds = p.ds;
+    q.flags = p.flags;
+    if (p.kind == W2_RECT) {
+        const int x = p.v[0].x, y = p.v[0].y, u = p.v[0].u, v = p.v[0].v;
+        const int ua = p.fx ? u + p.w : u, ub = p.fx ? u : u + p.w, va = p.fy ? v + p.h : v, vb = p.fy ? v : v + p.h;
+        q.n = 4;
+        const int xs[4] = {x, x + p.w, x, x + p.w}, ys[4] = {y, y, y + p.h, y + p.h};
+        const int us[4] = {ua, ub, ua, ub}, vs[4] = {va, va, vb, vb};
+        for (int k = 0; k < 4; k++) { q.x[k] = xs[k]; q.y[k] = ys[k]; q.u[k] = us[k]; q.v[k] = vs[k]; }
+        q.r = (u8)p.col; q.g = (u8)(p.col >> 8); q.b = (u8)(p.col >> 16);
+        return q;
+    }
+    if (p.kind != W2_POLY) return q; // a line: not part of the pods
+    q.n = p.n;
+    for (int k = 0; k < p.n; k++) { q.x[k] = p.v[k].x; q.y[k] = p.v[k].y; q.u[k] = p.v[k].u; q.v[k] = p.v[k].v; }
+    q.r = p.v[0].r; q.g = p.v[0].g; q.b = p.v[0].b;
+    return q;
 }
 
 // draws what is held: in the world (narrowed about each group's middle) or the HUD (anchored to an edge or the middle)
@@ -503,25 +516,44 @@ static void w2_flush(bool in_world) {
         float cx = pivot, cy = pivoty;
         if (!world && !wide) w2_corner_pivots(pivot, pivoty, kx, hs, cx, cy);
         const bool disc = !world && !wide && hud_modern_on() && w2_radar_disc(gr.first, end);
-        // the pods at the top right: the game's build icon there is left out, and build_hud.cpp hears where it was
-        // drawn and where the rest begins, as moved here (its boxes go there)
-        bool icon = false;
-        if (!world && !wide && pivot == left + w && pivoty == top) {
-            float rx0 = 1e9f, ry0 = 1e9f, iy0 = 1e9f, iy1 = -1e9f;
+        // the pods at the top right, the game's build icon left of them. The pods are the pieces 24 or more pixels tall
+        // (a pod and what is drawn in it or under it lies within their columns); the icon is all that lies wholly
+        // left of them, whatever picture it shows (a build item, free build, the turn it makes when that changes).
+        // hud_style = modern: the pods are redrawn by hud_modern.cpp and the icon is never drawn; original: the
+        // icon is left out while build_hud.cpp's boxes are shown, and the boxes hear where it was.
+        std::vector<char> icon;
+        bool pods = false;
+        if (!world && !wide && pivot == left + w && pivoty == top && hud_battle()) {
+            float px0 = 1e9f, py0 = 1e9f;
             for (size_t i = gr.first; i < end; i++) {
                 float x0, y0, x1, y1;
                 int u0, v0;
                 w2_box(s_w2[i], x0, y0, x1, y1, u0, v0);
-                if (w2_build_icon(s_w2[i])) { icon = true; iy0 = std::min(iy0, y0); iy1 = std::max(iy1, y1); }
-                else { rx0 = std::min(rx0, x0); ry0 = std::min(ry0, y0); }
+                if ((s_w2[i].flags & PF_TEXTURED) && y1 - y0 >= 24) { px0 = std::min(px0, x0); py0 = std::min(py0, y0); }
             }
-            if (!icon) { iy0 = ry0 - 5; iy1 = ry0 + 11; } // no icon (nothing built): where the game puts it, by the pods' top
-            if (rx0 < 1e9f)
-                build_hud_anchor((cx + (rx0 - cx) * kx - left) / w, (cy + (iy0 - cy) * hs - top) / h, (cy + (iy1 - cy) * hs - top) / h);
+            if (px0 < 1e9f) {
+                icon.assign(end - gr.first, 0);
+                float iy0 = 1e9f, iy1 = -1e9f;
+                std::vector<PodPrim> pp;
+                for (size_t i = gr.first; i < end; i++) {
+                    float x0, y0, x1, y1;
+                    int u0, v0;
+                    w2_box(s_w2[i], x0, y0, x1, y1, u0, v0);
+                    if (x1 <= px0) { icon[i - gr.first] = 1; iy0 = std::min(iy0, y0); iy1 = std::max(iy1, y1); }
+                    else pp.push_back(w2_pod_prim(s_w2[i]));
+                }
+                pods = hud_modern_on() && hud_modern_pods(pp.data(), (int)pp.size(), (int)w, (int)h, gpu_display().w);
+                if (!pods) {
+                    if (iy0 > iy1) { iy0 = py0 - 5; iy1 = py0 + 11; } // no icon (nothing built): where the game puts it
+                    build_hud_anchor((cx + (px0 - cx) * kx - left) / w, (cy + (iy0 - cy) * hs - top) / h, (cy + (iy1 - cy) * hs - top) / h);
+                }
+            }
         }
+        const bool no_icon = hud_modern_on() || build_hud_boxes_shown();
         for (size_t i = gr.first; i < end; i++) {
             W2Prim& p = s_w2[i];
-            if (icon && w2_build_icon(p)) continue;
+            if (pods) continue;
+            if (!icon.empty() && icon[i - gr.first] && no_icon) continue;
             if (!wide) {
                 p.ds.w2k = world ? k : kx;
                 p.ds.w2c = world ? pivot : cx;

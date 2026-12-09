@@ -195,7 +195,9 @@ seconds.
   for you until the team is on it. The left one is the game's free build globe (L2 held), dimmed under a "no" sign
   while free build is off; a click turns it on or off. Turning it on leaves nothing chosen and turning it off picks
   the first item, as the pad does. Pressing L2 yourself cancels the taps still to come. While the battle's menu is
-  open the boxes are hidden and the game's own icon shows.
+  open the boxes are hidden. With the modern HUD the game's own build icon is never shown, and your team's pods (a
+  capsule a buddy, filled as far as its health, the marker under the one you steer) are drawn again from the game's
+  own pictures, crisp, at the top right by the HUD's margin.
 - Over the buddy each player steers, everyone sees that player's nickname (your own in yellow).
 - START (or the MENU button above health and ammo) in a battle does not pause the game: it opens the menu only on
   your screen (CONTINUE, EFFECTS and MUSIC for your PC's sound, LEAVE MATCH) and the battle goes on for everyone,

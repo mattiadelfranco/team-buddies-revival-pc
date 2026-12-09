@@ -326,9 +326,21 @@ bool hud_modern_on();
 // timer, now drawn by hud_modern.cpp (the caller leaves its primitives out); with hud_style = original it only notes
 // that the battle HUD is there (hud_battle)
 bool hud_modern_take(const HudPrim* p, int n, int area_x, int area_y, int area_w, int area_h, int display_w);
-// build_hud.cpp: a HUD primitive textured there is the game's build icon (left of the pods, top right), which the
-// build boxes replace while they are shown (gpu.cpp leaves it out); where it was drawn, fractions of the picture
-bool build_hud_game_icon(u16 texpage, u16 clut, int u0, int v0);
+// hud_style = modern: the buddies' pods at the top right, as the game draws them this frame (left of them, the game's
+// build icon is not passed: it is never drawn while the build boxes are shown); a polygon (n 3 or 4, the PS1's
+// vertex order) or a sprite turned into one, VRAM pixels and texels
+struct PodPrim {
+    GpuDrawState ds;
+    int flags, n;
+    s32 x[4], y[4];
+    int u[4], v[4];
+    u8 r, g, b;
+};
+// true: hud_modern.cpp draws them, crisp, at the top right of the picture (the caller leaves them out)
+bool hud_modern_pods(const PodPrim* p, int n, int area_w, int area_h, int display_w);
+// build_hud.cpp: its boxes are shown (gpu.cpp leaves the game's build icon out, left of the pods); where the game's
+// icon was drawn (or the redrawn pods' top left), fractions of the picture
+bool build_hud_boxes_shown();
 void build_hud_anchor(float x0, float y0, float y1);
 // the margin the modern HUD keeps from the picture's edges, in VRAM pixels of a drawing area w x h (false: none yet);
 // gpu.cpp moves the game's other HUD pieces (the radar, the buddies' pods) to it

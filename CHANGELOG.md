@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- Modern HUD: your team's pods at the top right are drawn crisp from the game's own pictures, always inside the picture,
+  and the game's build icon next to the build boxes is gone in every state.
 - Online: every player's nickname over the buddy they steer, for everyone to see (your own in yellow).
 - Modern HUD (optional): health above ammo bottom left and the timer on top, crisp pixel art; the launcher asks once.
 - HUD size setting: the battle HUD shrinks towards its corners.

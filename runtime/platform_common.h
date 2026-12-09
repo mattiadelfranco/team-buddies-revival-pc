@@ -52,7 +52,7 @@ struct FpsOverlay { const u32* rgba = nullptr; int x = 0, y = 0, w = 0, h = 0; u
 void fps_frame_presented();
 const FpsOverlay* fps_overlay(int window_h); // nullptr while the counter is off
 const FpsOverlay* ping_overlay(int window_w, int window_h); // the ping chip (show_ping): nullptr outside a session
-int hud_modern_overlays(int ww, int wh, const FpsOverlay** out); // hud_style = modern: up to 3 (hud_modern.cpp)
+int hud_modern_overlays(int ww, int wh, const FpsOverlay** out); // hud_style = modern: up to 4 (hud_modern.cpp)
 int nametag_overlays(int ww, int wh, const FpsOverlay** out); // online: the nicknames over the buddies, up to 6
 const FpsOverlay* hud_modern_menu_button(int ww, int wh, bool hot); // the battle's MENU button, above health and ammo
 bool hud_modern_panel(); // the modern HUD's player list is shown (online): the ping chip is not

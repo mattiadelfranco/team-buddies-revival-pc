@@ -156,9 +156,12 @@ static bool same(const Piece& a, const Piece& b) {
     return a.on == b.on && a.text == b.text && a.art == b.art && a.icon == b.icon && (a.art != ART_NONE || a.game == b.game);
 }
 
+static void pods_frame();
+
 void hud_modern_frame() {
     s_battle = s_battle_next;
     s_battle_next = false;
+    pods_frame();
     for (int i = 0; i < P_COUNT; i++) {
         if (!same(s_next[i], s_shown[i])) { s_shown[i] = s_next[i]; s_changed = true; }
         s_next[i].on = false;
@@ -290,8 +293,8 @@ struct Canvas {
     }
 };
 
-static Canvas s_left, s_top, s_panel;
-static FpsOverlay s_ov[3];
+static Canvas s_left, s_top, s_panel, s_pods;
+static FpsOverlay s_ov[4];
 
 // the icon pixel's size in window pixels for a picture vh lines tall: about the game's own HUD at hud_scale
 static int unit(double vh) { return std::max(1, (int)std::lround(vh * std::clamp(g_settings.hud_scale, 50, 100) / 100.0 / 340)); }
@@ -531,6 +534,152 @@ static bool build_panel(const std::vector<Row>& rows, int k) {
     return true;
 }
 
+
+// ---------------------------------------------------------------- the buddies' pods, top right
+// gpu.cpp hands over the pods as the game draws them this frame (a capsule a buddy, filled as far as its health, the
+// marker under the one steered, what is drawn in them): they are drawn again here from the game's own primitives and
+// texels, so every state the game shows is shown as it shows it, but at the texture's own pixels (the pod's picture is
+// 42 x 64 texels the game squeezes into 31 x 31 pixels of the screen) and at a whole number of window pixels per
+// texel, like the rest of the HUD, at the top right of the picture by the HUD's margin: they can never leave it,
+// whatever the picture's shape, the HUD's size or how many pods there are. The game's build icon left of them is not
+// drawn at all (gpu.cpp). Drawing only: nothing emulated reads any of this.
+namespace {
+struct Pods {
+    bool on = false;
+    std::vector<u32> px; // premultiplied RGBA, w x h texels
+    int w = 0, h = 0;
+    float vram_h = 0;    // the pods' height on the game's screen, VRAM pixels, of an area area_h tall
+    int area_h = 240;
+};
+Pods s_pods_next, s_pods_shown;
+bool s_pods_changed = true;
+float s_pod_fx = 0, s_pod_fy = 0; // texels a VRAM pixel, across and down (the pod's picture as the game squeezes it)
+
+u16 texel(const GpuDrawState& ds, int u, int v) {
+    const u16* vram = gpu_vram();
+    const int tx = (ds.texpage & 0xF) * 64, ty = ((ds.texpage >> 4) & 1) * 256, depth = (ds.texpage >> 7) & 3;
+    const int cx = (ds.clut & 0x3F) * 16, cy = (ds.clut >> 6) & 0x1FF;
+    u &= 255;
+    v &= 255;
+    const int row = ((ty + v) & 511) * 1024;
+    if (depth == 0) return vram[cy * 1024 + ((cx + ((vram[row + ((tx + u / 4) & 1023)] >> ((u & 3) * 4)) & 0xF)) & 1023)];
+    if (depth == 1) return vram[cy * 1024 + ((cx + ((vram[row + ((tx + u / 2) & 1023)] >> ((u & 1) * 8)) & 0xFF)) & 1023)];
+    return vram[row + ((tx + u) & 1023)];
+}
+} // namespace
+
+static void pods_frame() {
+    const bool same = s_pods_next.on == s_pods_shown.on && s_pods_next.w == s_pods_shown.w && s_pods_next.h == s_pods_shown.h &&
+                      s_pods_next.px == s_pods_shown.px && s_pods_next.vram_h == s_pods_shown.vram_h;
+    if (!same) { s_pods_shown = s_pods_next; s_pods_changed = true; }
+    s_pods_next.on = false;
+}
+
+bool hud_modern_pods(const PodPrim* p, int n, int area_w, int area_h, int display_w) {
+    if (!hud_modern_on() || n <= 0 || std::abs(area_w - display_w) > 16) return false; // split screen: the game's
+    float gx0 = 1e9f, gy0 = 1e9f, gx1 = -1e9f, gy1 = -1e9f;
+    for (int i = 0; i < n; i++)
+        for (int k = 0; k < p[i].n; k++) {
+            gx0 = std::min(gx0, (float)p[i].x[k]); gx1 = std::max(gx1, (float)p[i].x[k]);
+            gy0 = std::min(gy0, (float)p[i].y[k]); gy1 = std::max(gy1, (float)p[i].y[k]);
+        }
+    if (gx1 - gx0 < 4 || gy1 - gy0 < 4 || gx1 - gx0 > 400 || gy1 - gy0 > 200) return false;
+    // the texels a pixel: from a pod's picture (the tallest textured piece)
+    int best = 0;
+    for (int i = 0; i < n; i++) {
+        if (!(p[i].flags & PF_TEXTURED) || p[i].n < 3) continue;
+        int x0 = 1 << 20, x1 = -(1 << 20), y0 = 1 << 20, y1 = -(1 << 20), u0 = 1 << 20, u1 = -(1 << 20), v0 = 1 << 20, v1 = -(1 << 20);
+        for (int k = 0; k < p[i].n; k++) {
+            x0 = std::min(x0, (int)p[i].x[k]); x1 = std::max(x1, (int)p[i].x[k]);
+            y0 = std::min(y0, (int)p[i].y[k]); y1 = std::max(y1, (int)p[i].y[k]);
+            u0 = std::min(u0, p[i].u[k]); u1 = std::max(u1, p[i].u[k]);
+            v0 = std::min(v0, p[i].v[k]); v1 = std::max(v1, p[i].v[k]);
+        }
+        if (y1 - y0 >= 24 && y1 - y0 > best && x1 > x0) {
+            best = y1 - y0;
+            s_pod_fx = std::clamp((u1 - u0 + 1) / (float)(x1 - x0), 1.f, 4.f);
+            s_pod_fy = std::clamp((v1 - v0 + 1) / (float)(y1 - y0), 1.f, 4.f);
+        }
+    }
+    if (s_pod_fx <= 0) return false;
+    const float fx = s_pod_fx, fy = s_pod_fy;
+    Pods& o = s_pods_next;
+    o.w = (int)std::ceil((gx1 - gx0) * fx);
+    o.h = (int)std::ceil((gy1 - gy0) * fy);
+    o.px.assign((size_t)o.w * o.h, 0);
+    o.vram_h = gy1 - gy0;
+    o.area_h = area_h;
+    // each piece in order, a triangle at a time (a quad: 0 1 2 and 1 2 3), sampled at the texels' centres
+    for (int i = 0; i < n; i++) {
+        const PodPrim& q = p[i];
+        for (int t = 0; t + 2 < q.n && t < 2; t++) {
+            const int a = t, b = t + 1, c = t + 2;
+            const float ax = q.x[a], ay = q.y[a], bx = q.x[b], by = q.y[b], cx = q.x[c], cy = q.y[c];
+            const float den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+            if (std::fabs(den) < 1e-6f) continue;
+            const int X0 = std::max(0, (int)std::floor((std::min({ax, bx, cx}) - gx0) * fx));
+            const int X1 = std::min(o.w, (int)std::ceil((std::max({ax, bx, cx}) - gx0) * fx));
+            const int Y0 = std::max(0, (int)std::floor((std::min({ay, by, cy}) - gy0) * fy));
+            const int Y1 = std::min(o.h, (int)std::ceil((std::max({ay, by, cy}) - gy0) * fy));
+            for (int y = Y0; y < Y1; y++)
+                for (int x = X0; x < X1; x++) {
+                    const float X = gx0 + (x + 0.5f) / fx, Y = gy0 + (y + 0.5f) / fy;
+                    const float l0 = ((by - cy) * (X - cx) + (cx - bx) * (Y - cy)) / den;
+                    const float l1 = ((cy - ay) * (X - cx) + (ax - cx) * (Y - cy)) / den;
+                    const float l2 = 1 - l0 - l1;
+                    if (l0 < -1e-4f || l1 < -1e-4f || l2 < -1e-4f) continue;
+                    int r = q.r, g = q.g, bl = q.b;
+                    bool semi = (q.flags & PF_SEMI) != 0;
+                    if (q.flags & PF_TEXTURED) {
+                        const float u = l0 * q.u[a] + l1 * q.u[b] + l2 * q.u[c], v = l0 * q.v[a] + l1 * q.v[b] + l2 * q.v[c];
+                        const u16 tc = texel(q.ds, (int)std::floor(u), (int)std::floor(v));
+                        if (!tc) continue; // see-through
+                        semi = semi && (tc & 0x8000);
+                        const int tr = (tc & 31) * 255 / 31, tg = ((tc >> 5) & 31) * 255 / 31, tb = ((tc >> 10) & 31) * 255 / 31;
+                        if (q.flags & PF_RAW) { r = tr; g = tg; bl = tb; }
+                        else { r = std::min(255, tr * r / 128); g = std::min(255, tg * g / 128); bl = std::min(255, tb * bl / 128); }
+                    }
+                    u32& d = o.px[(size_t)y * o.w + x];
+                    const u32 c = semi ? premul(r, g, bl, 128) : premul(r, g, bl, 255);
+                    if (!semi) { d = c; continue; }
+                    const u32 ia = 255 - (c >> 24);
+                    u32 m = 0;
+                    for (int s8 = 0; s8 < 32; s8 += 8) m |= std::min<u32>(255, ((c >> s8) & 255) + ((d >> s8) & 255) * ia / 255) << s8;
+                    d = m;
+                }
+        }
+    }
+    o.on = true;
+    return true;
+}
+
+// the pods' overlay, top right; the build boxes hear where it is (build_hud_anchor)
+static const FpsOverlay* pods_overlay(double px0, double py0, double vw, double vh, int margin) {
+    const Pods& pd = s_pods_shown;
+    if (!pd.on || pd.w <= 0 || pd.h <= 0) return nullptr;
+    // whole window pixels a texel: about the game's own pods at hud_scale
+    const double game_h = pd.vram_h * vh / std::max(1, pd.area_h) * std::clamp(g_settings.hud_scale, 50, 100) / 100.0;
+    const int t = std::max(1, (int)std::lround(game_h / pd.h));
+    static int last_t = -1;
+    if (s_pods_changed || t != last_t) {
+        s_pods_changed = false;
+        last_t = t;
+        s_pods.w = pd.w * t;
+        s_pods.h = pd.h * t;
+        s_pods.px.assign((size_t)s_pods.w * s_pods.h, 0);
+        s_pods.image(pd.px.data(), pd.w, pd.h, 0, 0, t);
+        s_ov[3].rgba = s_pods.px.data();
+        s_ov[3].w = s_pods.w;
+        s_ov[3].h = s_pods.h;
+        s_ov[3].version++;
+    }
+    s_ov[3].x = (int)(px0 + vw) - margin - s_pods.w;
+    s_ov[3].y = (int)py0 + margin;
+    // the boxes: left of the pods, centred on the pods' upper part (where the game's icon was)
+    build_hud_anchor((float)((s_ov[3].x - px0) / vw), (float)((s_ov[3].y - py0) / vh), (float)((s_ov[3].y + s_pods.h * 0.45 - py0) / vh));
+    return &s_ov[3];
+}
+
 int hud_modern_overlays(int ww, int wh, const FpsOverlay** out) {
     int n = 0;
     s_panel_on = false;
@@ -590,6 +739,7 @@ int hud_modern_overlays(int ww, int wh, const FpsOverlay** out) {
         s_ov[1].y = py0 + margin - f;
         out[n++] = &s_ov[1];
     }
+    if (const FpsOverlay* pods = pods_overlay(px0, py0, vw, vh, margin)) out[n++] = pods;
     // online, in the battle: the player list, bottom right
     s_panel_on = false;
     if (s_shown[P_HEALTH].on || s_shown[P_AMMO].on) {

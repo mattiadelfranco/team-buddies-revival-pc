@@ -114,9 +114,8 @@ int s_auto = -1;      // free build wanted: 1 on, 0 off, -1 nothing
 int s_down = 0;       // vblanks L2 stays pressed by us
 int s_wait = 0;       // vblanks before the next press
 int s_presses = 0;    // presses for what is wanted now (a limit, should the game not follow)
-bool s_list, s_mouse_prev, s_boxes;
-Sprite s_game_icon[2]; // what the game draws left of the pods: the item's picture, the globe
-bool s_game_icon_ok[2];
+bool s_list, s_mouse_prev;
+std::atomic<bool> s_boxes{false}; // shown: the game's build icon is left out (gpu.cpp)
 int s_refresh;        // frames until the pictures are read again
 std::atomic<int> s_anchor_age{1000}; // frames since gpu.cpp saw the game's icon
 
@@ -143,11 +142,8 @@ void publish(bool shown, const BuildBoxView& v) {
 }
 
 // the pictures, read again now and then (the game may load them late); published when they change
-void read_icons(int item) {
+void read_icons() {
     Sprite s;
-    const int si = item_sprite(item);
-    s_game_icon_ok[0] = si >= 0 && sprite(si, s_game_icon[0]);
-    s_game_icon_ok[1] = sprite_name_is(SPRITE_GLOBE, "BUILDANY") && sprite(SPRITE_GLOBE, s_game_icon[1]);
     if (--s_refresh > 0) return;
     s_refresh = 30;
     BuildIcons ic;
@@ -193,7 +189,7 @@ void build_hud_input() {
     }
     const int item = (int)mem_read32(team + TEAM_ITEM);
     const bool free = mem_read32(team + TEAM_FREE) != 0;
-    read_icons(item);
+    read_icons();
     BuildBoxRects r;
     {
         std::lock_guard<std::mutex> g(s_mx);
@@ -244,16 +240,7 @@ void build_hud_input() {
     publish(true, v);
 }
 
-bool build_hud_game_icon(u16 texpage, u16 clut, int u0, int v0) {
-    if (!s_boxes) return false;
-    for (int i = 0; i < 2; i++) {
-        const Sprite& s = s_game_icon[i];
-        if (s_game_icon_ok[i] && (texpage & 0x1F) == ((s.x / 64) | (s.y / 256) << 4) && clut == s.clut &&
-            u0 == (s.x & 63) * 4 && v0 == (s.y & 255))
-            return true;
-    }
-    return false;
-}
+bool build_hud_boxes_shown() { return s_boxes; }
 
 bool build_hud_under(int x, int y) {
     std::lock_guard<std::mutex> g(s_mx);
