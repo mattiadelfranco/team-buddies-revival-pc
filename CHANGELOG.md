@@ -31,7 +31,7 @@
   picture, and picking one taps L2 for you until the team builds it. The other is the game's free build globe,
   dimmed under a "no" sign while free build is off; a click turns it on or off. The pictures are the map's own, read
   from the game while it runs. Your own L2 still works and cancels what is queued. Online it is your own L2 input,
-  like the pad's. The MENU button is smaller.
+  like the pad's. The MENU button is smaller. A mouse click on MENU or on the boxes presses no pad button (it is no shot).
 
 ### Changed
 - The battle's menu is new, in every battle, and takes the place of the game's own pause menu: START or the MENU

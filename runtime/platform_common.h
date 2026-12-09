@@ -74,10 +74,12 @@ void online_pause_input();                                       // every frame,
 const FpsOverlay* online_pause_overlay(int window_w, int window_h); // the menu, or the menu button; nullptr: neither
 bool online_pause_open();                                        // the menu is open
 bool hud_mouse(int& x, int& y, bool& left);                      // plat_mouse, or the test harness's TB_MOUSE
+bool menu_button_under(int x, int y);                            // the MENU button is under window pixel x, y
 
 // --- build_hud.cpp: the build boxes at the top right of the battle's HUD (the L2 build instructions, by mouse) ---
 void build_hud_input();                                          // every frame, after online_pause_input: the local pad
 const FpsOverlay* build_hud_overlay(int window_w, int window_h); // nullptr: not shown
+bool build_hud_under(int x, int y);                              // a build box (or the open row) is under x, y
 // what hud_modern_build_box draws: the item's row (-1 not known; 0 NONE, then the chain's items), free build on, the
 // row of pictures open, the part under the pointer (-1 none, 0 the item box, 1 the globe box, 2 + i the row's item i)
 struct BuildBoxView {

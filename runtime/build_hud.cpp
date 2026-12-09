@@ -255,6 +255,13 @@ bool build_hud_game_icon(u16 texpage, u16 clut, int u0, int v0) {
     return false;
 }
 
+bool build_hud_under(int x, int y) {
+    std::lock_guard<std::mutex> g(s_mx);
+    for (int i = 0; i < s_rects.n; i++)
+        if (x >= s_rects.x[i] && y >= s_rects.y[i] && x < s_rects.x[i] + s_rects.w[i] && y < s_rects.y[i] + s_rects.h[i]) return true;
+    return false;
+}
+
 void build_hud_anchor(float x0, float y0, float y1) {
     std::lock_guard<std::mutex> g(s_mx);
     s_anchor[0] = x0;
