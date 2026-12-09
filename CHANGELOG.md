@@ -18,6 +18,7 @@
 - Texture packs: PNGs drawn in place of the game's textures, from textures/ or a .tbmap (hardware renderer).
 - Levels can place up to 24 humans and mechs and 64 units.
 - Quick battle against the computer, started from the launcher.
+- Level editor page: a new custom map from one of the game's maps, or Edit on one of yours; the game's maps are never changed.
 - Solo room against the computer, and a map picker with a picture of every map.
 - Custom levels, format 2: their own battles, rules, unit stats, crates, music and loading picture.
 - Map covers in the launcher.

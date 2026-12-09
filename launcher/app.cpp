@@ -603,7 +603,8 @@ enum Ids { // widget ids (segmented buttons use id*32+segment, keep these below 
     ID_ONL_CHAT = 836, ID_ONL_SEND,                   // the room's typed chat
     ID_BT_TYPE = 840, ID_BT_MAP, ID_BT_LIMIT, ID_BT_TOYS, ID_BT_RADAR, ID_BT_STATS, ID_BT_REFEREE, // the host's battle and rules
     ID_MAPS = 860, ID_MAPS_ADD, ID_MAPS_FOLDER, ID_MAPS_LIST, ID_SOLO, ID_SOLO_CPUS, ID_PICK_CLOSE, ID_BT_TILE,
-    ID_ED_OPEN = 880, ID_ED_STOP, ID_ED_UPDATE, ID_ED_BAR,
+    ID_ED_OPEN = 880, ID_ED_STOP, ID_ED_UPDATE, ID_ED_BAR, ID_ED_NEW,
+    ID_ED_ROW = 3000, // + row: the Level editor page's custom maps' Edit
     ID_MAPS_ROW = 2000, // + 4 * row: Remove, its confirmation, Play, Edit
     ID_PICK_TILE = 1000, // + map: the map picker's tiles
     ID_DLG = 900, ID_DLG_SKIP, ID_DLG_LATER, ID_DLG_UPDATE, ID_DLG_NOTES, // the update pop-up
@@ -702,7 +703,7 @@ static void nav() {
             s_page = pg;
             s_notes_scroll = 0;
             close_popup();
-            if (pg == 4) maps_scan();
+            if (pg == 4 || pg == 5) maps_scan();
             request_frame();
         }
     }
@@ -2396,14 +2397,17 @@ static float s_ed_share = -1;                // prepare.py's share done, -1 none
 static long long s_ed_server, s_ed_job;      // editor_server.py; prepare.py or an import
 static int s_ed_port, s_ed_tries;
 static unsigned long long s_ed_since;
-static std::string s_ed_open;                // the page to open once the server is up ("?level=0518")
-static std::wstring s_ed_import;             // a .tbmap to bring into the editor first (the Maps page's Edit)
-static bool s_ed_importing;                  // s_ed_job is that import (else prepare.py)
+static std::string s_ed_open;                // the page to open once the server is up
+static std::vector<std::string> s_ed_map;    // tb_tbmap.py's arguments for the map to open: --import <file> or --new ...
+static bool s_ed_importing;                  // s_ed_job is that (else prepare.py)
+static std::string s_ed_entry;               // the open map's base map entry (0512-0557): the only level it changes
+static std::wstring s_ed_map_name;           // the open map's name
 static std::atomic<int> s_ed_latest_state{0}; // the newest release: 0 not asked, 1 asking, 2 known
 static std::wstring s_ed_latest;
 static const int kEdPort = 8790;             // the first port tried
 
 static std::wstring ed_root() { return s_dir + L"leveleditor" + plat::kSep; }
+static std::wstring ed_work() { return ed_root() + L"work"; }   // the open custom map's edit: made again at each open
 static std::wstring ed_data() { return ed_root() + L"data" + plat::kSep + (s_disc.code.empty() ? L"disc" : s_disc.code); }
 static std::wstring ed_tool(const wchar_t* name) {
     return ed_root() + L"editor" + plat::kSep + L"tools" + plat::kSep + name;
@@ -2574,6 +2578,7 @@ static std::wstring ed_log_tail(const std::wstring& log, float* share = nullptr)
     }
     return plat::from_utf8(last.substr(0, 200));
 }
+static bool s_ed_ready; // prepare.py done in this run of the launcher: opening a map needs only the map
 static bool s_ed_test; // test harness (TB_EDITOR_TEST): the address goes to the update log, not to a browser
 static void ed_open_browser() {
     const std::wstring url = L"http://127.0.0.1:" + std::to_wstring(s_ed_port) + L"/" + plat::from_utf8(s_ed_open);
@@ -2581,11 +2586,13 @@ static void ed_open_browser() {
     else plat::open_url(url);
     s_ed_open.clear();
 }
+// the server, for the one custom map in the work folder: TB_EDIT_LEVEL is the only level it lets the page change
 static void ed_start_server() {
     s_ed = ED_STARTING;
     s_ed_since = plat::ticks_ms();
     s_ed_server = plat::bg_start(ed_python(), ed_root(), {plat::to_utf8(ed_tool(L"editor_server.py")), std::to_string(s_ed_port)},
-                                 {"TB_EDITOR_DATA=" + plat::to_utf8(ed_data()), "TB_PORT_MAPS=" + plat::to_utf8(maps_dir())},
+                                 {"TB_EDITOR_DATA=" + plat::to_utf8(ed_data()), "TB_PORT_MAPS=" + plat::to_utf8(maps_dir()),
+                                  "TB_EDITOR_WORK=" + plat::to_utf8(ed_work()), "TB_EDIT_LEVEL=" + s_ed_entry},
                                  ed_root() + L"server.log");
     if (!s_ed_server) ed_fail(L"couldn't start the editor's Python");
 }
@@ -2602,14 +2609,29 @@ static std::string ed_import_entry() {
     }
     return "";
 }
-static void ed_start_import() {
-    s_ed_job = plat::bg_start(ed_python(), ed_root(), {plat::to_utf8(ed_tool(L"tb_tbmap.py")), "--import", plat::to_utf8(s_ed_import)},
-                              {"TB_EDITOR_DATA=" + plat::to_utf8(ed_data())}, ed_root() + L"import.log");
-    s_ed_import.clear();
+// the map into an empty work folder: a custom map's package (--import), or a copy of one of the game's maps that
+// becomes a new custom map in the maps folder (--new). The disc's files the editor reads are never written.
+static void ed_start_map() {
+    std::error_code ec;
+#ifdef _WIN32
+    std::filesystem::remove_all(std::filesystem::path(ed_work()), ec);
+#else
+    std::filesystem::remove_all(std::filesystem::path(plat::to_utf8(ed_work())), ec);
+#endif
+    plat::make_dirs(ed_work());
+    plat::make_dirs(maps_dir());
+    remove_file(ed_root() + L"import.log");
+    std::vector<std::string> args = {plat::to_utf8(ed_tool(L"tb_tbmap.py"))};
+    args.insert(args.end(), s_ed_map.begin(), s_ed_map.end());
+    s_ed_job = plat::bg_start(ed_python(), ed_root(), args,
+                              {"TB_EDITOR_DATA=" + plat::to_utf8(ed_data()), "TB_EDITOR_WORK=" + plat::to_utf8(ed_work()),
+                               "TB_PORT_MAPS=" + plat::to_utf8(maps_dir())},
+                              ed_root() + L"import.log");
+    s_ed_map.clear();
     s_ed_importing = s_ed_job != 0;
     if (!s_ed_job) ed_fail(L"couldn't start the editor's Python");
 }
-// the next step, when the one before is over (TIMER_EDITOR)
+
 static void ed_tick() {
     int code = -1;
     if (s_ed == ED_INSTALLING) {
@@ -2638,17 +2660,23 @@ static void ed_tick() {
         s_ed_job = 0;
         s_ed_importing = false;
         if (code != 0) { ed_fail((importing ? L"The map couldn't be opened: " : L"The editor couldn't get the levels ready: ") + ed_log_tail(ed_root() + (importing ? L"import.log" : L"prepare.log"))); return; }
-        if (importing) {
-            const std::string entry = ed_import_entry();
-            if (!entry.empty()) s_ed_open = "?level=" + entry;
-        }
-        if (!s_ed_import.empty()) { // a map to open: into the editor first
-            s_ed_step = L"Opening your map";
+        if (!importing) { // the levels are ready: now the map
+            s_ed_ready = true;
+            if (s_ed_map.empty()) { // an update: nothing to open yet
+                s_ed = ED_IDLE;
+                ed_timer(false);
+                snack(L"The level editor " + ed_version() + L" is ready");
+                ui::request_frame();
+                return;
+            }
+            s_ed_step = L"Opening " + s_ed_map_name;
             s_ed_share = -1;
-            remove_file(ed_root() + L"import.log");
-            ed_start_import();
+            ed_start_map();
             return;
         }
+        s_ed_entry = ed_import_entry();
+        if (s_ed_entry.empty()) { ed_fail(L"The map couldn't be opened: " + ed_log_tail(ed_root() + L"import.log")); return; }
+        maps_scan(); // a new map is in the maps folder already
         s_ed_port = kEdPort;
         s_ed_tries = 0;
         ed_start_server();
@@ -2665,17 +2693,6 @@ static void ed_tick() {
         ed_open_browser();
         ui::request_frame();
     } else if (s_ed == ED_RUNNING) {
-        if (s_ed_job && !plat::bg_running(s_ed_job, &code)) { // an import while the editor runs
-            s_ed_job = 0;
-            s_ed_importing = false;
-            if (code != 0) snack(L"The map couldn't be opened: " + ed_log_tail(ed_root() + L"import.log"));
-            else {
-                const std::string entry = ed_import_entry();
-                s_ed_open = entry.empty() ? "" : "?level=" + entry;
-                ed_open_browser();
-            }
-            ui::request_frame();
-        }
         if (!plat::bg_running(s_ed_server, &code)) {
             s_ed_server = 0;
             s_ed = ED_IDLE;
@@ -2692,19 +2709,26 @@ static void ed_stop() {
     if (s_ed != ED_INSTALLING) s_ed = ED_IDLE;
     ed_timer(false);
 }
-// Open: the editor installed (the first time), its levels ready, its server started and the browser on it;
-// import: a .tbmap to open in it ("" the editor's own first level)
-static void ed_open(const std::wstring& import) {
+// A custom map in the editor: args are tb_tbmap.py's (--import <file>: one of yours; --new <entry> --name ...: a new
+// one from one of the game's maps). The editor installed the first time and its levels made ready, then the map put in
+// an empty work folder and the server started on it alone (a map open before is closed: one at a time).
+static void ed_open(const std::vector<std::string>& args, const std::wstring& name) {
     if (!ed_disc_ok()) { snack(L"The level editor needs the European disc (SCES-02986) for now"); return; }
     if (s_game) return;
-    s_ed_import = import;
+    if (s_ed == ED_INSTALLING || s_ed == ED_PREPARING || s_ed == ED_STARTING) return;
+    s_ed_map = args;
+    s_ed_map_name = name;
     s_ed_open.clear();
-    if (s_ed == ED_RUNNING) {
-        if (import.empty()) ed_open_browser();
-        else if (!s_ed_job) { remove_file(ed_root() + L"import.log"); ed_start_import(); }
+    s_ed_entry.clear();
+    if (s_ed_ready && (s_ed == ED_RUNNING || s_ed == ED_IDLE)) {
+        ed_stop(); // the editor is there and its levels are ready: straight to the map
+        s_ed = ED_PREPARING;
+        s_ed_step = L"Opening " + name;
+        s_ed_share = -1;
+        ed_start_map();
+        if (s_ed == ED_PREPARING) ed_timer(true);
         return;
     }
-    if (s_ed == ED_INSTALLING || s_ed == ED_PREPARING || s_ed == ED_STARTING) return;
     s_ed = ED_INSTALLING;
     s_ed_need_install = ed_version().empty();
     s_ed_step = s_ed_need_install ? L"Getting the level editor" : L"Getting the levels ready";
@@ -2713,6 +2737,14 @@ static void ed_open(const std::wstring& import) {
     s_ed_work = 1;
     if (!plat::run_thread(ed_worker)) { s_ed_work = 0; ed_fail(L"couldn't start"); return; }
     ed_timer(true);
+}
+static void ed_edit_map(const MapRow& m) { ed_open({"--import", plat::to_utf8(maps_dir() + m.file)}, m.name); }
+static void ed_new_map(int base) { // its name: the game's map's, made unique by the editor's id ("-2"...)
+    const std::wstring name = map_name(base) + L" custom";
+    std::vector<std::string> args = {"--new", std::to_string(512 + base), "--name", plat::to_utf8(name)};
+    const std::string nick = settings_nickname(g_settings.nickname);
+    if (!nick.empty()) { args.push_back("--author"); args.push_back(nick); }
+    ed_open(args, name);
 }
 static void ed_update() { // a newer release: the running editor stops, the new one goes in its place
     ed_stop();
@@ -2733,9 +2765,12 @@ static void ed_latest_worker() {
     plat::post(MSG_ONLINE, 0); // a redraw
 }
 
+static int s_ed_new = -1;     // the map picker's choice for New map (-1 none yet)
+static float s_ed_scroll = 0;
+
 static void page_editor() {
     using namespace ui;
-    page_header(L"Level editor", L"Change the game's maps in your browser and export them as custom levels (.tbmap): they go straight to Maps and to BATTLE SELECT.");
+    page_header(L"Level editor", L"Make your own maps from the game's, in your browser. The game's maps stay as they are: what you make is a custom map (.tbmap), in Maps and BATTLE SELECT.");
     const float x = content_x(), w = content_w();
     const Rc card = {x, 140, w, 196};
     fill(card, col::surface_container, 16);
@@ -2748,12 +2783,14 @@ static void page_editor() {
     std::wstring latest;
     if (s_ed_latest_state == 2) { std::lock_guard<std::mutex> l(s_ed_mutex); latest = s_ed_latest; }
     const bool newer = !ver.empty() && !latest.empty() && update_newer(latest, ver);
+    const bool busy = s_ed == ED_INSTALLING || s_ed == ED_PREPARING || s_ed == ED_STARTING;
+    if (s_ed_new >= 0) { const int m = s_ed_new; s_ed_new = -1; ed_new_map(m); } // picked in the map picker
     float by = in_card.y + 112;
     if (!ed_disc_ok()) {
         text(L"The editor works with the European disc (SCES-02986) for now", {in_card.x, in_card.y, in_card.w, 26}, F_TITLE, col::on_surface);
         text(L"It knows that disc's levels by their numbers. Choose the European disc below to use it.",
              {in_card.x, in_card.y + 34, in_card.w, 44}, F_BODY, col::on_surface_variant, A_LEFT, true);
-    } else if (s_ed == ED_INSTALLING || s_ed == ED_PREPARING || s_ed == ED_STARTING) {
+    } else if (busy) {
         std::wstring step;
         { std::lock_guard<std::mutex> l(s_ed_mutex); step = s_ed == ED_STARTING ? L"Starting the editor" : s_ed_step; }
         text(step, {in_card.x, in_card.y, in_card.w, 26}, F_TITLE, col::on_surface);
@@ -2780,8 +2817,8 @@ static void page_editor() {
         by = -1;
     } else if (s_ed == ED_RUNNING) {
         const std::wstring url = L"http://127.0.0.1:" + std::to_wstring(s_ed_port) + L"/";
-        text(L"The level editor is open in your browser", {in_card.x, in_card.y, in_card.w, 26}, F_TITLE, col::on_surface);
-        text(L"At " + url + L". Stop it when you're done (closing the launcher stops it too).",
+        text(L"Editing " + s_ed_map_name, {in_card.x, in_card.y, in_card.w, 26}, F_TITLE, col::on_surface);
+        text(L"In your browser, at " + url + L". Save map puts it in the game at once. Stop when you're done (closing the launcher stops it too).",
              {in_card.x, in_card.y + 34, in_card.w, 44}, F_BODY, col::on_surface_variant, A_LEFT, true);
         const std::wstring o = L"Open in browser", st = L"Stop";
         const float ow = text_width(o, F_LABEL) + 18 + 8 + 48, sw = text_width(st, F_LABEL) + 48;
@@ -2792,34 +2829,63 @@ static void page_editor() {
         text(L"The level editor couldn't start", {in_card.x, in_card.y, in_card.w, 26}, F_TITLE, col::error);
         text(s_ed_err, {in_card.x, in_card.y + 34, in_card.w, 64}, F_BODY, col::on_surface_variant, A_LEFT, true);
     } else if (ver.empty()) {
-        text(L"Get the level editor", {in_card.x, in_card.y, in_card.w, 26}, F_TITLE, col::on_surface);
-        text(L"A download of about 40 MB with everything it needs (nothing else to install). It opens in your browser.",
+        text(L"Make a map", {in_card.x, in_card.y, in_card.w, 26}, F_TITLE, col::on_surface);
+        text(L"Pick one of the game's maps to start from. The first time the editor is downloaded: about 40 MB with everything it needs, nothing else to install.",
              {in_card.x, in_card.y + 34, in_card.w, 44}, F_BODY, col::on_surface_variant, A_LEFT, true);
     } else {
-        text(L"Level editor " + ver, {in_card.x, in_card.y, in_card.w, 26}, F_TITLE, col::on_surface);
-        text(newer ? L"Version " + latest + L" is out." : L"It opens in your browser; the launcher keeps it running until you stop it.",
+        text(L"Make a map", {in_card.x, in_card.y, in_card.w, 26}, F_TITLE, col::on_surface);
+        text(newer ? L"Level editor " + ver + L": version " + latest + L" is out."
+                   : L"Start a new map from one of the game's maps, or change one of yours below. Level editor " + ver + L".",
              {in_card.x, in_card.y + 34, in_card.w, 44}, F_BODY, col::on_surface_variant, A_LEFT, true);
     }
     if (by >= 0 && ed_disc_ok()) {
-        const std::wstring o = s_ed == ED_FAILED ? L"Try again" : ver.empty() ? L"Get it and open" : L"Open level editor";
+        const std::wstring o = L"New map from a game map";
         const float ow = text_width(o, F_LABEL) + 18 + 8 + 48;
-        if (button_filled(ID_ED_OPEN, {in_card.x, by, ow, 40}, o, ver.empty() ? ic::download : ic::play, !s_game)) { s_ed = ED_IDLE; ed_open(L""); }
+        if (button_filled(ID_ED_NEW, {in_card.x, by, ow, 40}, o, ver.empty() ? ic::download : ic::edit, !s_game)) {
+            std::vector<int> maps;
+            for (const auto& n : kMapNames) if (n.map <= 45) maps.push_back(n.map);
+            s_ed_new = -1;
+            picker_open(maps, &s_ed_new);
+        }
         if (newer) {
             const std::wstring u = L"Update to " + latest;
             const float uw = text_width(u, F_LABEL) + 18 + 8 + 48;
             if (button_outlined(ID_ED_UPDATE, {in_card.x + ow + 12, by, uw, 40}, u, ic::download, !s_game)) ed_update();
         }
     }
+    // your maps: Edit opens one (the one open before closes)
     const float ty = card.b() + 28;
-    text(L"How it goes", {x, ty, w, 24}, F_TITLE, col::on_surface);
-    const wchar_t* const steps[] = {
-        L"Pick a map in the editor and change its ground, heights, crates and units.",
-        L"Save, then Export .tbmap: the level lands in Maps, ready for BATTLE SELECT and for online rooms.",
-        L"To change a custom level again, use Edit next to it on the Maps page."};
-    for (int i = 0; i < 3; i++) {
-        circle(x + 10, ty + 46 + i * 30, 3, col::primary);
-        text(steps[i], {x + 24, ty + 34 + i * 30, w - 24, 24}, F_BODY, col::on_surface_variant);
+    text(L"Your custom maps", {x, ty, w, 24}, F_TITLE, col::on_surface);
+    const Rc view = {x, ty + 36, w, H - kFooterH - ty - 36 - 16};
+    std::vector<const MapRow*> rows;
+    for (const MapRow& m : s_maps) if (m.ok) rows.push_back(&m);
+    if (rows.empty()) {
+        text(L"None yet. A new map shows here, in Maps and in BATTLE SELECT as soon as it's made.",
+             {x, view.y, w, 48}, F_BODY, col::on_surface_variant, A_LEFT, true);
+        return;
     }
+    const float row_h = 64, total = row_h * (float)rows.size();
+    if (hovered(view)) s_ed_scroll -= in.wheel * 60;
+    s_ed_scroll = std::clamp(s_ed_scroll, 0.0f, std::max(0.0f, total - view.h));
+    push_clip(view);
+    for (size_t i = 0; i < rows.size(); i++) {
+        const MapRow& m = *rows[i];
+        const Rc r = {x, view.y + row_h * (float)i - s_ed_scroll, w, row_h - 8};
+        if (r.b() < view.y || r.y > view.b()) continue;
+        fill(r, col::surface_container, 12);
+        const bool open = s_ed == ED_RUNNING && m.name == s_ed_map_name;
+        const std::wstring e = open ? L"Open" : L"Edit";
+        const float ew = text_width(e, F_LABEL) + 18 + 8 + 48;
+        text(m.name + (m.author.empty() ? L"" : L"  ·  " + m.author), {r.x + 20, r.y + 6, r.w - ew - 56, 24}, F_TITLE, col::on_surface);
+        text(L"Made from " + m.base, {r.x + 20, r.y + 30, r.w - ew - 56, 20}, F_BODY_SMALL, col::on_surface_variant);
+        if (button_tonal(ID_ED_ROW + (int)i, {r.r() - ew - 12, r.y + (r.h - 40) / 2, ew, 40}, e, open ? ic::play : ic::edit, !s_game && !busy)) {
+            if (open) { s_ed_open.clear(); ed_open_browser(); }
+            else ed_edit_map(m);
+            request_frame();
+            break;
+        }
+    }
+    pop_clip();
 }
 
 static void page_maps() {
@@ -2872,9 +2938,8 @@ static void page_maps() {
         text(detail, {tx, r.y + 48, tw, 20}, F_BODY_SMALL, m.ok ? col::on_surface_variant : col::error);
         const Rc b = {r.x + r.w - rw - 16, r.y + (r.h - 40) / 2, rw, 40};
         if (m.ok && button_text(ID_MAPS_ROW + 4 * (int)i + 3, {b.x - pw - ew - 16, b.y, ew, 40}, L"Edit", ic::edit, !s_game)) {
-            const std::wstring path = maps_dir() + m.file; // in the level editor (the Level editor page shows how far)
-            s_page = 5;
-            ed_open(path);
+            s_page = 5; // in the level editor (the Level editor page shows how far)
+            ed_edit_map(m);
             request_frame();
             break;
         }
@@ -3243,7 +3308,7 @@ void app_shots(const std::wstring& dir) { // dir ends in the separator
     for (auto& s : list) {
         s_page = s.page;
         s_tab = s.tab;
-        if (s.page == 4) maps_scan();
+        if (s.page == 4 || s.page == 5) maps_scan();
         ui::snapshot(dir + L"launcher_" + s.name + L".png", draw, 2);
     }
     { // the ONLINE page's waiting room, as a game in the background would send it
@@ -3491,11 +3556,14 @@ void app_init(const AppStart& st) {
 
 void app_start() {
     plat::set_timer(TIMER_POLL, 1500); // controllers and memory cards (and the files an update left)
-    // test harness: TB_EDITOR_TEST=open (the Level editor page's Open) or a .tbmap (the Maps page's Edit on it)
+    // test harness: TB_EDITOR_TEST=new:<map> (the Level editor page's New map on one of the game's maps) or a .tbmap
+    // (Edit on it)
     if (const char* t = getenv("TB_EDITOR_TEST")) {
         s_ed_test = true;
         s_page = 5;
-        ed_open(std::string(t) == "open" ? L"" : plat::from_utf8(t));
+        const std::string a = t;
+        if (a.compare(0, 4, "new:") == 0) ed_new_map(atoi(a.c_str() + 4));
+        else ed_open({"--import", a}, plat::from_utf8(a));
     }
     if (s_cleanup_tries) { // started by the launcher that installed this one
         update_log(L"started after the update: %ls", s_version.c_str());
@@ -3529,7 +3597,7 @@ void app_message(int msg, int arg) {
 
 void app_activated() {
     check_disc();
-    if (s_page == 4) maps_scan(); // back from the level editor: its exports are there
+    if (s_page == 4 || s_page == 5) maps_scan(); // back from the level editor: its saves are there
     aicache_scan();
     plat::redraw();
 }
