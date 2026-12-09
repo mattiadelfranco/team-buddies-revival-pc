@@ -342,6 +342,11 @@ bool hud_modern_pods(const PodPrim* p, int n, int area_w, int area_h, int displa
 // icon was drawn (or the redrawn pods' top left), fractions of the picture
 bool build_hud_boxes_shown();
 void build_hud_anchor(float x0, float y0, float y1);
+// the game's build icon took its picture from there (texture page | CLUT << 16 | its texels' corner u << 32, v << 40);
+// while build_hud.cpp walks the build chain to what was picked, the picture floating over the stacking pad, which
+// comes from the same places, is not drawn (gpu.cpp asks build_hud_hide_picture)
+void build_hud_icon_seen(u64 picture);
+bool build_hud_hide_picture(u64 picture);
 // the margin the modern HUD keeps from the picture's edges, in VRAM pixels of a drawing area w x h (false: none yet);
 // gpu.cpp moves the game's other HUD pieces (the radar, the buddies' pods) to it
 bool hud_modern_margin(int area_w, int area_h, float& mx, float& my);

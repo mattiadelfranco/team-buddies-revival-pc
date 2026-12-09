@@ -11,7 +11,7 @@
 // they press L2 on this machine's own pad (player 1's offline), before netplay_sync, so online every machine sees a
 // player's own input, as from the pad. The game takes a tap held 2 vblanks or more, steps about 12 vblanks after the
 // press, misses a press less than about 22 vblanks after the one before, and turns free build on after 46 vblanks
-// held (40 on the European disc, at 50 Hz): taps here are 4 vblanks, 28 apart, and a hold is 60. After each one the
+// held (40 on the European disc, at 50 Hz): taps here are 4 vblanks, 24 apart, and a hold is 60. After each one the
 // item and free build are read again from RAM, so a step the game did not take is simply taken again. The player's
 // own L2 cancels what is queued.
 // The pictures are the game's own, read from VRAM where it keeps them for the battle: each item's record (a table of
@@ -33,7 +33,7 @@ const u32 ITEM_PICS = ra(0x80117E94u), SPRITES = ra(0x80049964u), CLUTS = ra(0x8
 const u32 TEAM_ITEM = 4, TEAM_FREE = 220, UNIT_TEAM = 792;
 const int ITEMS[BUILD_ROWS] = {0, 1, 2, 3, 6, 7, 11}; // the chain's order from NONE
 const int SPRITE_GLOBE = 41, SPRITE_CRATE = 58;
-const int TAP = 4, HOLD = 60, GAP = 28, AFTER_HOLD = 30, MAX_PRESSES = 12;
+const int TAP = 4, HOLD = 60, GAP = 24, AFTER_HOLD = 30, MAX_PRESSES = 12;
 
 inline bool in_ram(u32 a) { return a >= 0x80000000u && a < 0x80000000u + RAM_BYTES; }
 u32 links() { return g_six ? 0x8000B000u : ra(0x800BB37Cu); } // per view 12 bytes: view, camera, player
@@ -114,6 +114,8 @@ int s_auto = -1;      // free build wanted: 1 on, 0 off, -1 nothing
 int s_down = 0;       // vblanks L2 stays pressed by us
 int s_wait = 0;       // vblanks before the next press
 int s_presses = 0;    // presses for what is wanted now (a limit, should the game not follow)
+u64 s_pictures[16];   // build_hud_icon_seen
+int s_pictures_n;
 bool s_list, s_mouse_prev;
 std::atomic<bool> s_boxes{false}; // shown: the game's build icon is left out (gpu.cpp)
 int s_refresh;        // frames until the pictures are read again
@@ -224,23 +226,42 @@ void build_hud_input() {
             if (free == (s_auto == 1)) cancel();
             else press(s_auto ? HOLD : TAP);
         } else if (s_target >= 0) {
-            if (item == s_target && !free) cancel();
-            else press(TAP);
+            if (item == s_target && !free) {
+                plog("build hud: item %d reached after %d presses\n", item, s_presses);
+                cancel();
+            } else press(TAP);
         }
     }
     if (s_down > 0) {
         pad.buttons |= PAD_L2;
         s_down--;
     }
+    // what was picked is shown at once, dimmed until the game is on it: the steps between are not
     BuildBoxView v;
-    v.row = row_of(item);
-    v.auto_on = free;
+    v.row = row_of(s_target >= 0 ? s_target : s_auto == 0 ? item : s_auto == 1 ? 0 : item);
+    v.auto_on = s_auto >= 0 ? s_auto == 1 : free;
+    v.pending = s_target >= 0 || s_auto >= 0;
     v.list = s_list;
     v.hot = hot < (s_list ? r.n : 2) ? hot : -1;
     publish(true, v);
 }
 
 bool build_hud_boxes_shown() { return s_boxes; }
+
+// where the game's build icon takes its picture from: two places in VRAM it fills with an item's picture in turn
+// (the new one, and the one before while it fades), which the picture floating over the stacking pad uses too
+void build_hud_icon_seen(u64 picture) {
+    for (int i = 0; i < s_pictures_n; i++) if (s_pictures[i] == picture) return;
+    if (s_pictures_n < 16) s_pictures[s_pictures_n++] = picture;
+}
+
+// while the chain is walked, nothing floats over the stacking pad: the items on the way are not seen, the one
+// picked shows once the team is on it
+bool build_hud_hide_picture(u64 picture) {
+    if (s_target < 0) return false;
+    for (int i = 0; i < s_pictures_n; i++) if (s_pictures[i] == picture) return true;
+    return false;
+}
 
 bool build_hud_under(int x, int y) {
     std::lock_guard<std::mutex> g(s_mx);

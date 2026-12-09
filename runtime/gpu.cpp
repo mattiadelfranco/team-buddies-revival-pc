@@ -443,6 +443,14 @@ static void w2_box(const W2Prim& p, float& x0, float& y0, float& x1, float& y1, 
     }
 }
 
+// a textured primitive's picture: texture page, CLUT, its texels' corner (build_hud_icon_seen)
+static u64 w2_picture(const W2Prim& p) {
+    float x0, y0, x1, y1;
+    int u0, v0;
+    w2_box(p, x0, y0, x1, y1, u0, v0);
+    return (u64)(p.ds.texpage & 0x1FF) | (u64)p.ds.clut << 16 | (u64)(u0 & 255) << 32 | (u64)(v0 & 255) << 40;
+}
+
 // a HUD primitive as hud_modern.cpp redraws the pods from it
 static PodPrim w2_pod_prim(const W2Prim& p) {
     PodPrim q{};
@@ -539,7 +547,11 @@ static void w2_flush(bool in_world) {
                     float x0, y0, x1, y1;
                     int u0, v0;
                     w2_box(s_w2[i], x0, y0, x1, y1, u0, v0);
-                    if (x1 <= px0) { icon[i - gr.first] = 1; iy0 = std::min(iy0, y0); iy1 = std::max(iy1, y1); }
+                    if (x1 <= px0) {
+                        icon[i - gr.first] = 1;
+                        iy0 = std::min(iy0, y0); iy1 = std::max(iy1, y1);
+                        if (s_w2[i].flags & PF_TEXTURED) build_hud_icon_seen(w2_picture(s_w2[i]));
+                    }
                     else pp.push_back(w2_pod_prim(s_w2[i]));
                 }
                 pods = hud_modern_on() && hud_modern_pods(pp.data(), (int)pp.size(), (int)w, (int)h, gpu_display().w);
@@ -553,6 +565,8 @@ static void w2_flush(bool in_world) {
         for (size_t i = gr.first; i < end; i++) {
             W2Prim& p = s_w2[i];
             if (pods) continue;
+            // over the stacking pad, a picture of an item on the way to the one picked (build_hud.cpp)
+            if (world && (p.flags & PF_TEXTURED) && build_hud_hide_picture(w2_picture(p))) continue;
             if (!icon.empty() && icon[i - gr.first] && no_icon) continue;
             if (!wide) {
                 p.ds.w2k = world ? k : kx;

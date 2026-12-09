@@ -83,10 +83,13 @@ const FpsOverlay* build_hud_overlay(int window_w, int window_h); // nullptr: not
 bool build_hud_under(int x, int y);                              // a build box (or the open row) is under x, y
 // what hud_modern_build_box draws: the item's row (-1 not known; 0 NONE, then the chain's items), free build on, the
 // row of pictures open, the part under the pointer (-1 none, 0 the item box, 1 the globe box, 2 + i the row's item i)
+// pending: what is shown is what was picked, the game not on it yet (the L2 taps still going)
 struct BuildBoxView {
     int row = -1, hot = -1;
-    bool auto_on = false, list = false;
-    bool operator==(const BuildBoxView& o) const { return row == o.row && hot == o.hot && auto_on == o.auto_on && list == o.list; }
+    bool auto_on = false, list = false, pending = false;
+    bool operator==(const BuildBoxView& o) const {
+        return row == o.row && hot == o.hot && auto_on == o.auto_on && list == o.list && pending == o.pending;
+    }
 };
 const int BUILD_ROWS = 7;
 // the game's pictures as read from VRAM (premultiplied RGBA, w x h texels; empty: not found): 0 the crate's face,

@@ -932,20 +932,22 @@ const FpsOverlay* hud_modern_build_box(int ww, int wh, const BuildBoxView& v, co
         static u32 crate_px[32 * 32];
         crate(icons.icon[0], crate_px);
         // the picture of row i (0: the crate)
-        auto pic = [&](int i, int x, int y) {
+        auto pic = [&](int i, int x, int y, bool dim = false) {
             const BuildIcon& b = icons.icon[i];
-            if (i == 0) picture(s_build, crate_px, 32, 32, x, y, C);
-            else if (b.w > 0) picture(s_build, b.px.data(), b.w, b.h, x, y, C);
+            if (i == 0) picture(s_build, crate_px, 32, 32, x, y, C, dim);
+            else if (b.w > 0) picture(s_build, b.px.data(), b.w, b.h, x, y, C, dim);
             else s_build.text(std::to_string(i), x + C / 2 - 4 * k, y + C / 2 - 6 * k, k); // not found: its number
         };
         // the globe box
         backdrop(s_build, bx, 0, cell, cell, radius, v.hot == 1 ? 140 : 80, YELLOW, v.hot == 1 ? k : 0);
         const BuildIcon& g = icons.icon[BUILD_ICONS - 1];
-        if (g.w > 0) picture(s_build, g.px.data(), g.w, g.h, bx + pad, pad, C, !v.auto_on);
+        if (g.w > 0) picture(s_build, g.px.data(), g.w, g.h, bx + pad, pad, C, !v.auto_on || v.pending);
         if (!v.auto_on) picture(s_build, no_sign(), 32, 32, bx + pad, pad, C);
         // the item box
         backdrop(s_build, bx + cell + gap, 0, cell, cell, radius, v.hot == 0 || v.list ? 140 : 80, YELLOW, v.hot == 0 ? k : 0);
-        pic(std::max(0, v.row), bx + cell + gap + pad, pad);
+        pic(std::max(0, v.row), bx + cell + gap + pad, pad, v.pending);
+        if (v.pending) // picked, the team not on it yet: dimmed, a yellow dot in the corner
+            backdrop(s_build, bx + 2 * cell + gap - pad - 4 * k, cell - pad - 4 * k, 4 * k, 4 * k, 2 * k, 255, 0, 0, YELLOW);
         if (v.list) {
             backdrop(s_build, rx, ry, row_w, row_h, radius, 140);
             for (int i = 0; i < BUILD_ROWS; i++) {
