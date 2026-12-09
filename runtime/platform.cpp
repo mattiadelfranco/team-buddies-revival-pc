@@ -72,6 +72,17 @@ bool plat_key(int k) {
     return k >= 0 && k < KEY_COUNT && (GetAsyncKeyState(key_info(k).vk) & 0x8000) != 0;
 }
 
+bool plat_mouse(int& x, int& y, bool& left) {
+    POINT pt;
+    RECT r;
+    if (!s_focus || !s_hwnd || !GetCursorPos(&pt) || !ScreenToClient(s_hwnd, &pt) || !GetClientRect(s_hwnd, &r)) return false;
+    if (pt.x < 0 || pt.y < 0 || pt.x >= r.right || pt.y >= r.bottom) return false; // not over the picture
+    x = pt.x;
+    y = pt.y;
+    left = (GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000) != 0;
+    return true;
+}
+
 static void resize_swapchain();
 static void set_exclusive(bool on);
 static bool s_exclusive;          // DXGI exclusive fullscreen requested (display = fullscreen)
@@ -173,7 +184,7 @@ static bool s_show_exact; // the picture is already at its size in the window: s
 static ID3D11PixelShader* s_ps_overlay;   // the chips over the picture
 static ID3D11BlendState* s_blend_premul;
 struct OverlayTex { ID3D11Texture2D* tex; ID3D11ShaderResourceView* srv; int w, h; unsigned version; };
-static OverlayTex s_ov[6];                // the modern HUD (3), the FPS counter, the notices, the ping
+static OverlayTex s_ov[7];                // the modern HUD (3), the FPS counter, the notices, the ping, the pause menu
 const char* present_backend() { return "DX11"; }
 // The FPS counter's GPU time: two timestamp queries around everything drawn between two presents, read back a
 // few frames later without waiting for the GPU. -1 until a frame was read (or the driver has no such queries).
@@ -623,6 +634,7 @@ bool d3d_show(ID3D11ShaderResourceView* srv, float u0, float v0, float u1, float
     draw_overlay(fps_overlay(wh), s_ov[3]);
     draw_overlay(notice_overlay(ww, wh), s_ov[4]);
     draw_overlay(ping_overlay(ww, wh), s_ov[5]);
+    draw_overlay(online_pause_overlay(ww, wh), s_ov[6]);
     if (s_reshow ? s_reshow_shot : shot_due()) capture_backbuffer();
     gpu_timer_end();
     LARGE_INTEGER p0, p1;
