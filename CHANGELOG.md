@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- Online: every player's nickname over the buddy they steer, for everyone to see (your own in yellow).
 - Modern HUD (optional): health above ammo bottom left and the timer on top, crisp pixel art; the launcher asks once.
 - HUD size setting: the battle HUD shrinks towards its corners.
 - Pixel font for the game's letters (optional, Pixel Operator, CC0).

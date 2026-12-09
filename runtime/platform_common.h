@@ -50,6 +50,7 @@ void fps_frame_presented();
 const FpsOverlay* fps_overlay(int window_h); // nullptr while the counter is off
 const FpsOverlay* ping_overlay(int window_w, int window_h); // the ping chip (show_ping): nullptr outside a session
 int hud_modern_overlays(int ww, int wh, const FpsOverlay** out); // hud_style = modern: up to 3 (hud_modern.cpp)
+int nametag_overlays(int ww, int wh, const FpsOverlay** out); // online: the nicknames over the buddies, up to 6
 bool hud_modern_panel(); // the modern HUD's player list is shown (online): the ping chip is not
 const char* present_backend();               // what draws the window, for the FPS counter: "DX11", "VULKAN"
 int present_gpu_us();                        // the GPU's time for the last frames, microseconds; -1: cannot say

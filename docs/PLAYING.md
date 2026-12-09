@@ -169,6 +169,7 @@ seconds.
 - Battle Hill with 3 or more teams has its bases further apart than the original, which was made for 2.
   With 2 teams it is the original map.
 - Four Fords and The Great Flood can be played by 2 to 6 players.
+- Over the buddy each player steers, everyone sees that player's nickname (your own in yellow).
 - Each PC shows only its own player, full screen. The radar map is round and turns red while your base is under
   attack. The host picks what it shows in the launcher's waiting room (`online_radar`): the map and every team's
   base with your own buddies, not the other players' (default), everything, or no radar at all. With 3 or more
