@@ -28,6 +28,10 @@
 - Online: chat in the launcher's waiting room, with the quick chat in the same log; typed lines also show in the game (PROTO 26).
 
 ### Changed
+- The battle's pause menu is new, in every battle: START or the menu button (three lines) next to the clock opens it, and it works
+  with the mouse too (point, click, drag the sliders). It holds CONTINUE, the music and sound effects levels (also
+  `music_volume` and `effects_volume` in the ini), GAME MENU (offline: the game's own menu with camera and options)
+  and LEAVE. Offline the game waits while it is open, online it does not (see below).
 - Online: START in a battle opens a pause menu on your screen only; the battle goes on for the others (it used to pause
   everyone). The launcher's battle against the computer has the same menu, and goes on under it. Online protocol 27: every player needs this version.
 - Online: the match server is no longer the input referee by default (it dropped players about 300 ms away); the host can turn it on in the waiting room (online_referee).
@@ -44,6 +48,8 @@
 - The other European disc (SCES-01923, English/French/German), experimental, also built from source.
 
 ### Fixed
+- The game's own pause menu in 16:9 and with a HUD size below 100%: its rows and sliders stay inside its panel instead of
+  going to the screen's corners.
 - Markers the game draws over a unit after the world (the R1 target ring) stay on their unit with a HUD size below 100%.
 - Saving no longer stutters the game, and a save finished right before quitting is kept.
 - Reverb no longer reads the wrong spot in sound memory with some room sizes.

@@ -16,6 +16,8 @@ void plat_error_box(const char* s);   // a message box (never in hidden test run
 [[noreturn]] void plat_exit(int code);
 bool plat_focused();                  // the game window has the keyboard
 bool plat_key(int k);                 // key k (key_info(), keys.h) held right now
+bool plat_mouse(int& x, int& y, bool& left); // the pointer over the focused window, in its pixels (the overlays'), and
+                                      // the primary button; false when it is elsewhere
 u16 bind_bit(int a);                  // the pad button of BindAction a (0 for fast-forward)
 bool bind_key_held(int a);            // one of BindAction a's keys is held
 extern bool g_pad_fast;               // a controller holds the fast-forward button (gamepad_poll)
@@ -63,6 +65,9 @@ void notice_show(const char* text, int seconds = 6);
 void notice_status(const char* text);
 const FpsOverlay* notice_overlay(int window_w, int window_h); // nullptr while there is none
 
-// --- online_pause.cpp: START in an online battle opens a menu on this machine only; the battle goes on ---
+// --- online_pause.cpp: the battle's pause menu (START or the menu button over the picture, keys, pad or mouse) ---
+// Online and in the launcher's battle against the computer it is this player's alone and the battle goes on; in the
+// other battles the game waits while it is open.
 void online_pause_input();                                       // every frame, before netplay_sync: the local pad
-const FpsOverlay* online_pause_overlay(int window_w, int window_h); // nullptr while the menu is closed
+const FpsOverlay* online_pause_overlay(int window_w, int window_h); // the menu, or the menu button; nullptr: neither
+int platform_input_frame();           // frames counted by the scripted test input (TB_INPUT)
