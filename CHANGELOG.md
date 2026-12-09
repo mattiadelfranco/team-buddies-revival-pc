@@ -18,6 +18,8 @@
 - Texture packs: PNGs drawn in place of the game's textures, from textures/ or a .tbmap (hardware renderer).
 - Levels can place up to 24 humans and mechs and 64 units.
 - Quick battle against the computer, started from the launcher.
+- Linux package with no game in it (tools/package_linux_kit.sh): drag your .cue onto the launcher and it installs
+  what the build needs and makes the game from your disc, with a progress bar.
 - Custom levels can bring their own battle music: a music.mp3 in the .tbmap plays in place of the game's track.
 - Solo room against the computer, and a map picker with a picture of every map.
 - Custom levels, format 2: their own battles, rules, unit stats, crates, music and loading picture.
