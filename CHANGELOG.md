@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Added
+- Modern HUD: health, ammo, timer, the team's pods and the build icon are found by the game's routines that draw them
+  (hooked at their source), not by how they look: no more pieces of the old HUD showing through or jumping.
+- Build boxes: a pick sets the item directly, with no walk through the others; online it travels in the player's
+  input (PROTO 29).
+- Modern HUD: your team's pods at the top right are drawn crisp from the game's own pictures, always inside the picture,
+  and the game's build icon next to the build boxes is gone in every state.
 - Online: every player's nickname over the buddy they steer, for everyone to see (your own in yellow).
 - Modern HUD (optional): health above ammo bottom left and the timer on top, crisp pixel art; the launcher asks once.
 - HUD size setting: the battle HUD shrinks towards its corners.
@@ -61,6 +67,8 @@
 - The other European disc (SCES-01923, English/French/German), experimental, also built from source.
 
 ### Fixed
+- Modern HUD: no more one-frame jumps of the HUD to its 4:3 places and full size when a frame is shown while the game
+  is still drawing its HUD.
 - Markers the game draws over a unit after the world (the R1 target ring) stay on their unit with a HUD size below 100%.
 - Saving no longer stutters the game, and a save finished right before quitting is kept.
 - Reverb no longer reads the wrong spot in sound memory with some room sizes.
