@@ -690,7 +690,7 @@ enum Ids { // widget ids (segmented buttons use id*32+segment, keep these below 
     ID_ONL_CHAT = 836, ID_ONL_SEND,                   // the room's typed chat
     ID_BT_TYPE = 840, ID_BT_MAP, ID_BT_LIMIT, ID_BT_TOYS, ID_BT_RADAR, ID_BT_STATS, ID_BT_REFEREE, // the host's battle and rules
     ID_MAPS = 860, ID_MAPS_ADD, ID_MAPS_FOLDER, ID_MAPS_LIST, ID_SOLO, ID_SOLO_CPUS, ID_PICK_CLOSE, ID_BT_TILE,
-    ID_ED_OPEN = 880, ID_ED_STOP, ID_ED_UPDATE, ID_ED_BAR, ID_ED_NEW,
+    ID_ED_OPEN = 880, ID_ED_STOP, ID_ED_UPDATE, ID_ED_BAR, ID_ED_NEW, ID_ED_EMPTY,
     ID_ED_ROW = 3000, // + row: the Level editor page's custom maps' Edit
     ID_MAPS_ROW = 2000, // + 4 * row: Remove, its confirmation, Play, Edit
     ID_PICK_TILE = 1000, // + map: the map picker's tiles
@@ -2975,6 +2975,12 @@ static void ed_open(const std::vector<std::string>& args, const std::wstring& na
     ed_timer(true);
 }
 static void ed_edit_map(const MapRow& m) { ed_open({"--import", plat::to_utf8(maps_dir() + m.file)}, m.name); }
+static void ed_new_empty() { // a flat, bare map with 4 pads, to make from nothing (tb_tbmap.py --new-empty)
+    std::vector<std::string> args = {"--new-empty", "--name", "Empty map"};
+    const std::string nick = settings_nickname(g_settings.nickname);
+    if (!nick.empty()) { args.push_back("--author"); args.push_back(nick); }
+    ed_open(args, L"Empty map");
+}
 static void ed_new_map(int base) { // its name: the game's map's, made unique by the editor's id ("-2"...)
     const std::wstring name = map_name(base) + L" custom";
     std::vector<std::string> args = {"--new", std::to_string(512 + base), "--name", plat::to_utf8(name)};
@@ -3021,74 +3027,68 @@ static void page_editor() {
     const bool newer = !ver.empty() && !latest.empty() && update_newer(latest, ver);
     const bool busy = s_ed == ED_INSTALLING || s_ed == ED_PREPARING || s_ed == ED_STARTING;
     if (s_ed_new >= 0) { const int m = s_ed_new; s_ed_new = -1; ed_new_map(m); } // picked in the map picker
-    float by = in_card.y + 112;
-    if (!ed_disc_ok()) {
-        text(L"The editor works with the European disc (SCES-02986) for now", {in_card.x, in_card.y, in_card.w, 26}, F_TITLE, col::on_surface);
-        text(L"It knows that disc's levels by their numbers. Choose the European disc below to use it.",
-             {in_card.x, in_card.y + 34, in_card.w, 44}, F_BODY, col::on_surface_variant, A_LEFT, true);
-    } else if (busy) {
+    // the card: making a new map (always offered); under it what the editor is doing
+    text(L"Create a new map", {in_card.x, in_card.y, in_card.w, 26}, F_TITLE, col::on_surface);
+    std::wstring sub;
+    if (!ed_disc_ok()) sub = L"The editor works with the European disc (SCES-02986) for now: choose it below.";
+    else if (s_game) sub = L"Close the game to make or change a map.";
+    else if (ver.empty()) sub = L"From one of the game's maps, or from an empty one. The first time the editor is downloaded (about 40 MB, nothing else to install).";
+    else sub = L"From one of the game's maps, or from an empty one; to change one of yours, use Edit next to it below.";
+    text(sub, {in_card.x, in_card.y + 32, in_card.w, 40}, F_BODY, col::on_surface_variant, A_LEFT, true);
+    const bool can = ed_disc_ok() && !s_game && !busy;
+    const float by = in_card.y + 78;
+    const std::wstring o = L"From a game map", e = L"Empty map";
+    const float ow = text_width(o, F_LABEL) + 18 + 8 + 48, ew = text_width(e, F_LABEL) + 18 + 8 + 48;
+    if (button_filled(ID_ED_NEW, {in_card.x, by, ow, 40}, o, ver.empty() ? ic::download : ic::edit, can)) {
+        std::vector<int> maps;
+        for (const auto& n : kMapNames) if (n.map <= 45) maps.push_back(n.map);
+        for (const auto& n : kStoryNames) maps.push_back(n.map);
+        s_ed_new = -1;
+        picker_open(maps, &s_ed_new);
+    }
+    if (button_tonal(ID_ED_EMPTY, {in_card.x + ow + 12, by, ew, 40}, e, ic::edit, can)) { ed_new_empty(); request_frame(); }
+    if (newer) {
+        const std::wstring u = L"Update to " + latest;
+        const float uw = text_width(u, F_LABEL) + 18 + 8 + 48;
+        if (button_outlined(ID_ED_UPDATE, {in_card.x + ow + ew + 24, by, uw, 40}, u, ic::download, can)) ed_update();
+    }
+    // the editor: working (with a way out, should a step hang), open on a map, or what went wrong
+    const float sy = by + 56;
+    if (busy) {
         std::wstring step;
         { std::lock_guard<std::mutex> l(s_ed_mutex); step = s_ed == ED_STARTING ? L"Starting the editor" : s_ed_step; }
-        text(step, {in_card.x, in_card.y, in_card.w, 26}, F_TITLE, col::on_surface);
         const long long done = s_ed_progress.done, total = s_ed_progress.total;
         float share = -1;
         wchar_t detail[96] = L"";
         if (s_ed == ED_INSTALLING && s_ed_progress.phase == UPH_DOWNLOAD && total > 0) {
             share = (float)std::min(1.0, (double)done / (double)total);
-            swprintf(detail, 96, L"%.1f of %.1f MB", done / 1048576.0, total / 1048576.0);
-        } else if (s_ed == ED_INSTALLING && s_ed_progress.phase == UPH_CHECK) swprintf(detail, 96, L"%.0f MB", done / 1048576.0);
-        else if (s_ed == ED_PREPARING && s_ed_share >= 0) {
+            swprintf(detail, 96, L"  ·  %.1f of %.1f MB", done / 1048576.0, total / 1048576.0);
+        } else if (s_ed == ED_PREPARING && s_ed_share >= 0) {
             share = s_ed_share;
-            wcscpy(detail, L"The first time takes a minute");
+            wcscpy(detail, L"  ·  the first time takes a minute");
         }
-        const Rc bar = {in_card.x, in_card.y + 44, in_card.w, 4};
+        const std::wstring st = L"Cancel";   // not while it downloads (its worker has the files)
+        const float sw = s_ed == ED_INSTALLING ? 0 : text_width(st, F_LABEL) + 48;
+        text(step + detail, {in_card.x, sy, in_card.w - sw - 16, 22}, F_BODY, col::on_surface);
+        const Rc bar = {in_card.x, sy + 28, in_card.w - sw - 16, 4};
         fill(bar, col::alpha(col::primary, 0.24f), 2);
         if (share >= 0) fill({bar.x, bar.y, std::max(4.0f, bar.w * anim(ID_ED_BAR, share, 12)), bar.h}, col::primary, 2);
-        else { // not known: a piece going across
+        else {
             const float t = (float)(plat::ticks_ms() % 1400) / 1400.0f;
             fill({bar.x + (bar.w - bar.w / 4) * t, bar.y, bar.w / 4, bar.h}, col::primary, 2);
             request_frame();
         }
-        text(detail, {in_card.x, in_card.y + 58, in_card.w, 20}, F_BODY_SMALL, col::on_surface_variant);
-        by = -1;
+        if (sw > 0 && button_text(ID_ED_STOP, {in_card.r() - sw, sy - 6, sw, 36}, st)) { ed_stop(); s_ed = ED_IDLE; request_frame(); }
     } else if (s_ed == ED_RUNNING) {
-        const std::wstring url = L"http://127.0.0.1:" + std::to_wstring(s_ed_port) + L"/";
-        text(L"Editing " + s_ed_map_name, {in_card.x, in_card.y, in_card.w, 26}, F_TITLE, col::on_surface);
-        text(L"In your browser, at " + url + L". Save map puts it in the game at once. Stop when you're done (closing the launcher stops it too).",
-             {in_card.x, in_card.y + 34, in_card.w, 44}, F_BODY, col::on_surface_variant, A_LEFT, true);
-        const std::wstring o = L"Open in browser", st = L"Stop";
-        const float ow = text_width(o, F_LABEL) + 18 + 8 + 48, sw = text_width(st, F_LABEL) + 48;
-        if (button_filled(ID_ED_OPEN, {in_card.x, by, ow, 40}, o, ic::play)) { s_ed_open.clear(); ed_open_browser(); }
-        if (button_outlined(ID_ED_STOP, {in_card.x + ow + 12, by, sw, 40}, st)) { ed_stop(); request_frame(); }
-        by = -1;
+        const std::wstring op = L"Open in browser", st = L"Stop";
+        const float opw = text_width(op, F_LABEL) + 48, sw = text_width(st, F_LABEL) + 48;
+        text(L"Open: " + s_ed_map_name + L"  ·  127.0.0.1:" + std::to_wstring(s_ed_port), {in_card.x, sy, in_card.w - opw - sw - 32, 22}, F_BODY, col::on_surface);
+        if (button_text(ID_ED_OPEN, {in_card.r() - opw - sw - 8, sy - 6, opw, 36}, op)) { s_ed_open.clear(); ed_open_browser(); }
+        if (button_text(ID_ED_STOP, {in_card.r() - sw, sy - 6, sw, 36}, st)) { ed_stop(); request_frame(); }
     } else if (s_ed == ED_FAILED) {
-        text(L"The level editor couldn't start", {in_card.x, in_card.y, in_card.w, 26}, F_TITLE, col::error);
-        text(s_ed_err, {in_card.x, in_card.y + 34, in_card.w, 64}, F_BODY, col::on_surface_variant, A_LEFT, true);
-    } else if (ver.empty()) {
-        text(L"Make a map", {in_card.x, in_card.y, in_card.w, 26}, F_TITLE, col::on_surface);
-        text(L"Pick one of the game's maps to start from. The first time the editor is downloaded: about 40 MB with everything it needs, nothing else to install.",
-             {in_card.x, in_card.y + 34, in_card.w, 44}, F_BODY, col::on_surface_variant, A_LEFT, true);
-    } else {
-        text(L"Make a map", {in_card.x, in_card.y, in_card.w, 26}, F_TITLE, col::on_surface);
-        text(newer ? L"Level editor " + ver + L": version " + latest + L" is out."
-                   : L"Start a new map from one of the game's maps, or change one of yours below. Level editor " + ver + L".",
-             {in_card.x, in_card.y + 34, in_card.w, 44}, F_BODY, col::on_surface_variant, A_LEFT, true);
-    }
-    if (by >= 0 && ed_disc_ok()) {
-        const std::wstring o = L"New map from a game map";
-        const float ow = text_width(o, F_LABEL) + 18 + 8 + 48;
-        if (button_filled(ID_ED_NEW, {in_card.x, by, ow, 40}, o, ver.empty() ? ic::download : ic::edit, !s_game)) {
-            std::vector<int> maps;
-            for (const auto& n : kMapNames) if (n.map <= 45) maps.push_back(n.map);
-            for (const auto& n : kStoryNames) maps.push_back(n.map);
-            s_ed_new = -1;
-            picker_open(maps, &s_ed_new);
-        }
-        if (newer) {
-            const std::wstring u = L"Update to " + latest;
-            const float uw = text_width(u, F_LABEL) + 18 + 8 + 48;
-            if (button_outlined(ID_ED_UPDATE, {in_card.x + ow + 12, by, uw, 40}, u, ic::download, !s_game)) ed_update();
-        }
+        text(L"It didn't work: " + s_ed_err, {in_card.x, sy, in_card.w, 40}, F_BODY_SMALL, col::error, A_LEFT, true);
+    } else if (!ver.empty()) {
+        text(L"Level editor " + ver + (newer ? L"  ·  version " + latest + L" is out" : L""), {in_card.x, sy, in_card.w, 22}, F_BODY_SMALL, col::on_surface_variant);
     }
     // your maps: Edit opens one (the one open before closes)
     const float ty = card.b() + 28;
@@ -3793,13 +3793,14 @@ void app_init(const AppStart& st) {
 
 void app_start() {
     plat::set_timer(TIMER_POLL, 1500); // controllers and memory cards (and the files an update left)
-    // test harness: TB_EDITOR_TEST=new:<map> (the Level editor page's New map on one of the game's maps) or a .tbmap
+    // test harness: TB_EDITOR_TEST=new:<map> (the Level editor page's New map on one of the game's maps), empty (Empty map) or a .tbmap
     // (Edit on it)
     if (const char* t = getenv("TB_EDITOR_TEST")) {
         s_ed_test = true;
         s_page = 5;
         const std::string a = t;
         if (a.compare(0, 4, "new:") == 0) ed_new_map(atoi(a.c_str() + 4));
+        else if (a == "empty") ed_new_empty();
         else ed_open({"--import", a}, plat::from_utf8(a));
     }
     if (s_cleanup_tries) { // started by the launcher that installed this one
