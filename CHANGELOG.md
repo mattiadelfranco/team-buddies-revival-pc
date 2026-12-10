@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- Modern HUD: health, ammo, timer, the team's pods and the build icon are found by the game's routines that draw them
+  (hooked at their source), not by how they look: no more pieces of the old HUD showing through or jumping.
 - Build boxes: a pick sets the item directly, with no walk through the others; online it travels in the player's
   input (PROTO 28).
 - Modern HUD: your team's pods at the top right are drawn crisp from the game's own pictures, always inside the picture,

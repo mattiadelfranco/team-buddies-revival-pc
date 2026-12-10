@@ -1,15 +1,15 @@
-// hud_modern.cpp - hud_style = modern: the battle HUD's health, ammo and timer redrawn as crisp pixel art at the
-// window's own resolution (hardware renderer, with widescreen_2d).
+// hud_modern.cpp - hud_style = modern: the battle HUD's health, ammo, timer and the team's pods redrawn as crisp pixel
+// art at the window's own resolution (hardware renderer, with widescreen_2d).
 //
-// gpu.cpp's widescreen 2D pass (w2_flush) hands every HUD group of a frame here before drawing it. A group that is
-// the health (an icon from the HUD sheet and the big digits, bottom right), the ammo (the same, bottom left) or the
-// timer (big digits and a colon, top middle) is taken: the game's primitives are not drawn, and what they said (the
-// digits, which icon) is drawn instead in an overlay over the picture (platform_common.h), like the FPS counter:
-// health above ammo in the bottom-left corner, the timer at the top, each number centred on its icon. The icons are
-// drawn here as 32 x 32 pixel art (the heart, the default ammo shell); an icon not known (other weapons) is the game's
-// own texels, at the same size. Digits: Pixel Operator Bold (pixel_font.inc, licenses/PixelOperator.txt), one font pixel two
-// icon pixels, with a 1-pixel outline and a hard shadow like the icons'. Everything is drawn at a whole number of
-// window pixels per icon pixel, so nothing is filtered. Presentation only: nothing emulated reads any of this.
+// The game's routines that draw them are found at their source (hud_source.cpp): their primitives never reach the
+// screen, and what they show comes from there: the text the game formatted for the health, the ammo and the timer
+// (hud_modern_text), the sprite it drew as a counter's icon (hud_modern_icon), and the pods' own primitives
+// (hud_modern_pods). They are drawn in overlays over the picture (platform_common.h), like the FPS counter: health above
+// ammo in the bottom-left corner, the timer at the top, the pods at the top right. The icons are drawn here as 32 x 32
+// pixel art (the heart, the default ammo shell); an icon not known (other weapons) is the game's own texels, at the
+// same size. Digits: Pixel Operator Bold (pixel_font.inc, licenses/PixelOperator.txt), one font pixel two icon pixels,
+// with a 1-pixel outline and a hard shadow like the icons'. Everything is drawn at a whole number of window pixels per
+// icon pixel, so nothing is filtered. Presentation only: nothing emulated reads any of this.
 #include "psx.h"
 #include "region.h"
 #include "rec.h"
@@ -23,12 +23,6 @@
 #include <vector>
 
 // ---------------------------------------------------------------- the game's HUD pieces
-// font H (the battle HUD's big digits, glyph_hashes.inc): FNV-1a of w, h and the palette indices, as hd_text.cpp
-static const struct { u64 hash; char ch; } k_digits[] = {
-    {0x4246012258FFDD3Full, '1'}, {0x50792F099876012Aull, '2'}, {0x1311DE49BE8840C6ull, '3'}, {0x50E74DD2A6876C44ull, '4'},
-    {0xFB31E5CA367F66BEull, '5'}, {0x4E88BBEF9A0A7B07ull, '6'}, {0xFD7F3FB11FD05D81ull, '7'}, {0xBDDF3188F7A091AFull, '8'},
-    {0xE8B24C2DDB4140D7ull, '9'}, {0xEAAA13896CA8B949ull, '0'}, {0xA5123495E1AEA1ADull, ':'}, {0x78AAA32822946047ull, '/'},
-};
 // icons of the HUD sheet drawn by this file instead (hash of the 32 x 32 decoded texels, as icons.cpp's hash_rect)
 enum { ART_NONE = -1, ART_HEART, ART_AMMO, ART_COUNT };
 static const struct { u64 hash; int art; } k_icons[] = {
@@ -48,22 +42,6 @@ static u16 texel4(u16 texpage, u16 clut, int u, int v, int* index = nullptr) {
 }
 
 static void mix(u64& x, u32 b) { x = (x ^ b) * 1099511628211ull; }
-
-// the character a big-digit sprite draws, or 0
-static char digit_of(const GpuDrawState& ds, int u0, int v0, int w, int h) {
-    if (w < 8 || w > 16 || h != 18 || ((ds.texpage >> 7) & 3) != 0) return 0;
-    u64 x = 1469598103934665603ull;
-    mix(x, w);
-    mix(x, h);
-    for (int j = 0; j < h; j++)
-        for (int i = 0; i < w; i++) {
-            int k;
-            texel4(ds.texpage, ds.clut, u0 + i, v0 + j, &k);
-            mix(x, k);
-        }
-    for (const auto& d : k_digits) if (d.hash == x) return d.ch;
-    return 0;
-}
 
 static u64 icon_hash(const GpuDrawState& ds, int u0, int v0) {
     u64 x = 1469598103934665603ull;
@@ -100,56 +78,38 @@ static bool s_battle, s_battle_next; // the battle HUD (health or ammo) was seen
 
 bool hud_battle() { return s_battle; }
 
-bool hud_modern_take(const HudPrim* p, int n, int area_x, int area_y, int area_w, int area_h, int display_w) {
-    if (n <= 0) return false;
-    if (std::abs(area_w - display_w) > 16) return false; // split screen: each half keeps the game's HUD
-    int x0 = 1 << 30, y0 = 1 << 30, x1 = -(1 << 30), y1 = -(1 << 30);
-    struct D { int x; char ch; };
-    std::vector<D> digits;
-    int icon = -1, others = 0;
-    for (int i = 0; i < n; i++) {
-        x0 = std::min(x0, p[i].x0); y0 = std::min(y0, p[i].y0);
-        x1 = std::max(x1, p[i].x1); y1 = std::max(y1, p[i].y1);
-        if (!(p[i].flags & PF_TEXTURED)) { others++; continue; }
-        char ch = 0;
-        if (p[i].rect && p[i].ds.glyph >= 0) // a letter hd_text.cpp knows (font = pixel sets it again: its own size)
-            if (const HdGlyph* g = hd_text_glyph(p[i].ds.glyph))
-                if (g->font == 5 && g->code) ch = (char)g->code; // font H, the battle HUD's big digits
-        if (!ch && p[i].rect) ch = digit_of(p[i].ds, p[i].u0, p[i].v0, p[i].tw, p[i].th);
-        if (ch) { digits.push_back({p[i].x0, ch}); continue; }
-        if (p[i].tw == 32 && p[i].th == 32 && !p[i].rect) { if (!(p[i].flags & PF_SEMI)) icon = i; continue; } // the icon, its shadow
-        others++;
-    }
-    if (others || (digits.empty() && icon < 0)) return false;
-    const float mx = (x0 + x1 + 1) * 0.5f - area_x, my = (y0 + y1 + 1) * 0.5f - area_y;
-    int kind;
-    if (my > area_h * 2 / 3 && icon >= 0) kind = mx < area_w / 3 ? P_AMMO : mx > area_w * 2 / 3 ? P_HEALTH : -1;
-    else if (my < area_h / 3 && icon < 0 && mx > area_w / 3 && mx < area_w * 2 / 3) kind = P_TIMER;
-    else kind = -1;
-    if (kind < 0) return false;
-    if (kind != P_TIMER) s_battle_next = true;
-    if (!hud_modern_on()) return false; // hud_style = original: only noted
-    std::sort(digits.begin(), digits.end(), [](const D& a, const D& b) { return a.x < b.x; });
-    Piece& pc = s_next[kind];
-    pc.on = true;
-    pc.text.clear();
-    for (const D& d : digits) pc.text += d.ch;
-    pc.icon = icon >= 0;
-    pc.art = ART_NONE;
-    if (icon >= 0) {
-        const HudPrim& ic = p[icon];
-        const u64 h = icon_hash(ic.ds, ic.u0, ic.v0);
-        for (const auto& k : k_icons) if (k.hash == h) pc.art = k.art;
-        if (pc.art == ART_NONE) {
-            pc.game.resize(32 * 32);
-            for (int j = 0; j < 32; j++)
-                for (int i = 0; i < 32; i++) {
-                    const u16 c = texel4(ic.ds.texpage, ic.ds.clut, ic.u0 + i, ic.v0 + j);
-                    pc.game[j * 32 + i] = c ? rgb555(c) : 0;
-                }
+// a counter's icon, as the game drew it this list (hud_source.cpp: 8009200C's sprite): the heart and the default
+// shell are drawn as the port's art, another weapon's as the game's own texels
+struct Icon { int art = ART_NONE; std::vector<u32> game; bool on = false; };
+static Icon s_icon[2];
+
+void hud_modern_icon(int which, const GpuDrawState& ds, int u0, int v0) {
+    if (which < 0 || which > 1) return;
+    Icon& ic = s_icon[which];
+    ic.on = true;
+    ic.art = ART_NONE;
+    const u64 h = icon_hash(ds, u0, v0);
+    for (const auto& k : k_icons) if (k.hash == h) ic.art = k.art;
+    if (ic.art != ART_NONE) return;
+    ic.game.resize(32 * 32);
+    for (int j = 0; j < 32; j++)
+        for (int i = 0; i < 32; i++) {
+            const u16 c = texel4(ds.texpage, ds.clut, u0 + i, v0 + j);
+            ic.game[j * 32 + i] = c ? rgb555(c) : 0;
         }
-    }
-    return true;
+}
+
+// a counter's text or the timer's, as the game formatted it (hud_source.cpp): with the HUD's kind of counter, the
+// battle HUD is there (hud_battle: hud_scale and the margins apply)
+void hud_modern_text(int which, const char* text) {
+    if (which < 0 || which > 2) return;
+    if (which < 2) s_battle_next = true;
+    Piece& pc = s_next[which == 0 ? P_HEALTH : which == 1 ? P_AMMO : P_TIMER];
+    pc.on = true;
+    pc.text = text;
+    pc.icon = which < 2 && s_icon[which].on;
+    pc.art = which < 2 ? s_icon[which].art : ART_NONE;
+    if (pc.icon && pc.art == ART_NONE) pc.game = s_icon[which].game;
 }
 
 static bool same(const Piece& a, const Piece& b) {
@@ -158,22 +118,11 @@ static bool same(const Piece& a, const Piece& b) {
 
 static void pods_frame();
 
-// A frame shown may hold only part of the game's HUD: when the game's frame takes longer, the picture is shown while
-// the HUD is still being drawn, and its other groups come with the next one. So the battle HUD, its pieces and the
-// pods stay as they were until they have been missing for a few frames in a row; else for one frame the HUD would be
-// drawn at its 4:3 places and full size (no hud_battle: no margins, no hud_scale) or a piece would blink.
-static const int HOLD_FRAMES = 8;
-
 void hud_modern_frame() {
-    static int battle_miss;
-    if (s_battle_next) { s_battle = true; battle_miss = 0; }
-    else if (++battle_miss > HOLD_FRAMES) s_battle = false;
+    s_battle = s_battle_next;
     s_battle_next = false;
     pods_frame();
-    static int miss[P_COUNT];
     for (int i = 0; i < P_COUNT; i++) {
-        if (!s_next[i].on && s_shown[i].on && ++miss[i] <= HOLD_FRAMES) continue; // missing: kept for now
-        if (s_next[i].on) miss[i] = 0;
         if (!same(s_next[i], s_shown[i])) { s_shown[i] = s_next[i]; s_changed = true; }
         s_next[i].on = false;
     }
@@ -546,13 +495,13 @@ static bool build_panel(const std::vector<Row>& rows, int k) {
 
 
 // ---------------------------------------------------------------- the buddies' pods, top right
-// gpu.cpp hands over the pods as the game draws them this frame (a capsule a buddy, filled as far as its health, the
-// marker under the one steered, what is drawn in them): they are drawn again here from the game's own primitives and
+// hud_source.cpp hands over the pods as the game built them for the list that went out (a capsule a buddy, filled as
+// far as its health, the marker under the one steered, what is drawn in them): drawn again here from those primitives and
 // texels, so every state the game shows is shown as it shows it, but at the texture's own pixels (the pod's picture is
 // 42 x 64 texels the game squeezes into 31 x 31 pixels of the screen) and at a whole number of window pixels per
 // texel, like the rest of the HUD, at the top right of the picture by the HUD's margin: they can never leave it,
 // whatever the picture's shape, the HUD's size or how many pods there are. The game's build icon left of them is not
-// drawn at all (gpu.cpp). Drawing only: nothing emulated reads any of this.
+// drawn at all (hud_source.cpp). Drawing only: nothing emulated reads any of this.
 namespace {
 struct Pods {
     bool on = false;
@@ -579,24 +528,22 @@ u16 texel(const GpuDrawState& ds, int u, int v) {
 } // namespace
 
 static void pods_frame() {
-    static int miss;
-    if (!s_pods_next.on && s_pods_shown.on && ++miss <= HOLD_FRAMES) return; // missing this frame: kept for now
-    if (s_pods_next.on) miss = 0;
     const bool same = s_pods_next.on == s_pods_shown.on && s_pods_next.w == s_pods_shown.w && s_pods_next.h == s_pods_shown.h &&
                       s_pods_next.px == s_pods_shown.px && s_pods_next.vram_h == s_pods_shown.vram_h;
     if (!same) { s_pods_shown = s_pods_next; s_pods_changed = true; }
     s_pods_next.on = false;
 }
 
-bool hud_modern_pods(const PodPrim* p, int n, int area_w, int area_h, int display_w) {
-    if (!hud_modern_on() || n <= 0 || std::abs(area_w - display_w) > 16) return false; // split screen: the game's
+void hud_modern_pods(const PodPrim* p, int n) {
+    if (!hud_modern_on() || n <= 0) return;
+    const int area_h = p[0].ds.clip_y2 - p[0].ds.clip_y1 + 1;
     float gx0 = 1e9f, gy0 = 1e9f, gx1 = -1e9f, gy1 = -1e9f;
     for (int i = 0; i < n; i++)
         for (int k = 0; k < p[i].n; k++) {
             gx0 = std::min(gx0, (float)p[i].x[k]); gx1 = std::max(gx1, (float)p[i].x[k]);
             gy0 = std::min(gy0, (float)p[i].y[k]); gy1 = std::max(gy1, (float)p[i].y[k]);
         }
-    if (gx1 - gx0 < 4 || gy1 - gy0 < 4 || gx1 - gx0 > 400 || gy1 - gy0 > 200) return false;
+    if (gx1 - gx0 < 4 || gy1 - gy0 < 4 || gx1 - gx0 > 400 || gy1 - gy0 > 200) return;
     // the texels a pixel: from a pod's picture (the tallest textured piece)
     int best = 0;
     for (int i = 0; i < n; i++) {
@@ -614,7 +561,7 @@ bool hud_modern_pods(const PodPrim* p, int n, int area_w, int area_h, int displa
             s_pod_fy = std::clamp((v1 - v0 + 1) / (float)(y1 - y0), 1.f, 4.f);
         }
     }
-    if (s_pod_fx <= 0) return false;
+    if (s_pod_fx <= 0) return;
     const float fx = s_pod_fx, fy = s_pod_fy;
     Pods& o = s_pods_next;
     o.w = (int)std::ceil((gx1 - gx0) * fx);
@@ -663,7 +610,6 @@ bool hud_modern_pods(const PodPrim* p, int n, int area_w, int area_h, int displa
         }
     }
     o.on = true;
-    return true;
 }
 
 // the pods' overlay, top right; the build boxes hear where it is (build_hud_anchor)
