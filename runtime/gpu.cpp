@@ -517,8 +517,9 @@ static void w2_flush(bool in_world) {
         if (!world && !wide) w2_corner_pivots(pivot, pivoty, kx, hs, cx, cy);
         const bool disc = !world && !wide && hud_modern_on() && w2_radar_disc(gr.first, end);
         // the pods at the top right, the game's build icon left of them. The pods are the pieces 24 or more pixels tall
-        // (a pod and what is drawn in it or under it lies within their columns); the icon is all that lies wholly
-        // left of them, whatever picture it shows (a build item, free build, the turn it makes when that changes).
+        // (a pod and what is drawn in it or under it lies within their columns and below their top); the icon is all
+        // that lies wholly left of them or reaches above their top, whatever picture it shows (a build item, the free
+        // build globe, the turn it makes when that changes), also where more pods reach under it.
         // hud_style = modern: the pods are redrawn by hud_modern.cpp and the icon is never drawn; original: the
         // icon is left out while build_hud.cpp's boxes are shown, and the boxes hear where it was.
         std::vector<char> icon;
@@ -539,7 +540,7 @@ static void w2_flush(bool in_world) {
                     float x0, y0, x1, y1;
                     int u0, v0;
                     w2_box(s_w2[i], x0, y0, x1, y1, u0, v0);
-                    if (x1 <= px0) {
+                    if (x1 <= px0 || y0 < py0) { // wholly left of the pods, or reaching above them
                         icon[i - gr.first] = 1;
                         iy0 = std::min(iy0, y0); iy1 = std::max(iy1, y1);
                     }
