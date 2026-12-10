@@ -192,9 +192,10 @@ seconds.
 - The two boxes at the top right, left of your team's pods (where the game shows its build icon), give your team its
   build instructions with the mouse, as L2 does on the pad. The right one shows the game's picture of what the team
   builds now (a crate when nothing); a click opens a row of every picture the map has, and a click on one sets it
-  at once, without going through the others as L2 does (online it travels with your input, so everyone's game does
-  the same in the same frame). The left one is the game's free build globe (L2 held), dimmed under a "no" sign
-  while free build is off; a click turns it on or off, and picking an item turns it off. L2 on the pad works as in
+  at once, without going through the others as L2 does: the game's own picture of it floats over the stacking pad,
+  as after an L2 tap (online it travels with your input, so everyone's game does the same in the same frame). The left one is the game's free build globe (L2 held), dimmed under a "no" sign
+  while free build is off; a click turns it on or off (the game's globe floats over the pad, as when L2 is held),
+  and picking an item turns it off. L2 on the pad works as in
   the game. While the battle's menu is
   open the boxes are hidden. With the modern HUD the game's own build icon is never shown, and your team's pods (a
   capsule a buddy, filled as far as its health, the marker under the one you steer) are drawn again from the game's

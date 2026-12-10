@@ -24,6 +24,7 @@
 // (BUILDANY), the crate's face sprite 58 (UNICRATE); every map loads its own pictures for the items.
 // Shown in a running battle when the player has a team, not while the battle's menu is open.
 #include "platform_common.h"
+#include "rec.h"
 #include "region.h"
 #include <algorithm>
 #include <atomic>
@@ -56,6 +57,21 @@ u32 unit_of_player(int p) {
 u32 team_of_player(int p) {
     const u32 u = unit_of_player(p), t = u ? mem_read32(u + UNIT_TEAM) : 0;
     return in_ram(t) && t >= TEAMS && (t - TEAMS) % 228 == 0 ? t : 0;
+}
+
+// a function of the game's, called as the game would (a0, a1), with the CPU as it was kept around it: from the frame's
+// input (build_hud_apply), at the same point of every machine's game; false if it is not there
+bool game_call(u32 fn, u32 a0, u32 a1) {
+    const RecFn f = rec_lookup(fn);
+    if (!f) return false;
+    CPU* c = &g_cpu;
+    const CPU keep = *c;
+    c->r[4] = a0;
+    c->r[5] = a1;
+    c->r[29] -= 256; // below what the interrupted code keeps on its stack
+    f(c);
+    *c = keep;
+    return true;
 }
 
 // this machine's player's team
@@ -223,14 +239,26 @@ void build_hud_apply() {
         if (!battle) continue;
         const u32 team = team_of_player(p);
         if (!team) continue;
+        const u32 unit = unit_of_player(p);
         if (cmd >= CMD_ITEM && cmd < CMD_ITEM + BUILD_ROWS) {
-            // as the team messages 71-89: the unit that asked, then the item
-            mem_write32(team + 8, unit_of_player(p));
-            mem_write32(team + TEAM_ITEM, (u32)ITEMS[cmd - CMD_ITEM]);
+            // one L2 tap of the game's own (ENG 80077624: the next item, the unit that asked, the picture over the
+            // stacking pad, the unit's nod), from the item before the one picked in the chain: straight to it
+            const int to = ITEMS[cmd - CMD_ITEM];
+            int from = -1;
+            for (int i = 0; i < 32 && from < 0; i++) if ((s8)mem_read8(NEXT_ITEM + (u32)i) == to) from = i;
             mem_write32(team + TEAM_FREE, 0); // a pick ends free build, as an L2 tap does
-            plog("build hud: player %d's team builds item %d\n", p + 1, ITEMS[cmd - CMD_ITEM]);
+            if (from >= 0 && unit) {
+                mem_write32(team + TEAM_ITEM, (u32)from);
+                game_call(ra(0x80077624u), team, unit);
+            }
+            if ((int)mem_read32(team + TEAM_ITEM) != to) { // not the game's way: as the team messages 71-89
+                mem_write32(team + 8, unit);
+                mem_write32(team + TEAM_ITEM, (u32)to);
+            }
+            plog("build hud: player %d's team builds item %d\n", p + 1, to);
         } else if (cmd == CMD_FREE_ON || cmd == CMD_FREE_OFF) {
-            mem_write32(team + TEAM_FREE, cmd == CMD_FREE_ON ? 1 : 0); // as 397 / 398 (ENG 8007772C)
+            // as 397 / 398: ENG 8007772C sets +220 and, turning it on, floats the free build globe over the pad
+            if (!game_call(ra(0x8007772Cu), team, cmd == CMD_FREE_ON ? 1u : 0u)) mem_write32(team + TEAM_FREE, cmd == CMD_FREE_ON ? 1 : 0);
             plog("build hud: player %d's team free build %s\n", p + 1, cmd == CMD_FREE_ON ? "on" : "off");
         }
     }
