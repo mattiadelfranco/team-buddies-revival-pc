@@ -21,6 +21,7 @@
 - Quick battle against the computer, started from the launcher.
 - Level editor page: a new custom map from one of the game's maps (the story's levels and the tutorial too, made Death Match maps), or Edit on one of yours; the game's maps are never changed.
 - Linux package with no game in it (tools/package_linux_kit.sh): drag your .cue onto the launcher and it installs
+- Custom levels: their own crate zone settings (how many crates at the start, how often, until when, how many at most, mega crates), from the level editor.
   what the build needs and makes the game from your disc, with a progress bar.
 - Custom levels can bring their own battle music: a music.mp3 in the .tbmap plays in place of the game's track.
 - Solo room against the computer, and a map picker with a picture of every map.
